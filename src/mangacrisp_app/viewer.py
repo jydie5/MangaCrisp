@@ -43,9 +43,13 @@ from mangacrisp_app.engine_utils import (
 from mangacrisp_app.i18n import initialize_language, tr
 from mangacrisp_app.library import Bookmark, migrate_legacy_application_state
 from mangacrisp_app.page_provider import open_pages_for_viewer
+from mangacrisp_app.platform import prefers_reduced_motion
 from mangacrisp_app.quality_settings import (
     DEFAULT_QUALITY_SETTINGS_PATH,
+    PAGE_TURN_MODES,
+    load_page_turn_mode,
     load_quality_preferences,
+    save_page_turn_mode,
     save_quality_preferences,
     validate_quality_preset,
 )
@@ -56,6 +60,12 @@ from mangacrisp_app.reader_actions import (
     overlay_action_ids,
     resolve_action,
 )
+
+try:
+    from mangacrisp_app.page_turn import PageTurnLayer, capture_page_surface
+except ImportError:  # Preserve the historical no-Qt import path.
+    PageTurnLayer = None
+    capture_page_surface = None
 
 try:
     from PySide6.QtCore import (
@@ -135,6 +145,7 @@ MAX_DISPLAY_DECODE_PIXELS = 8 * 1024 * 1024
 ZOOM_STEP = 1.25
 MIN_ZOOM_FACTOR = 0.25
 MAX_ZOOM_FACTOR = 8.0
+PAGE_TURN_WAIT_TIMEOUT_MS = 1200
 MODEL_NOISE_OPTIONS = {
     "models-pro": ["3"],
     "models-se": ["-1", "0", "1", "2", "3"],
@@ -531,6 +542,8 @@ class SpreadWindow(QMainWindow):
         self.quality_preferences = load_quality_preferences(self.settings_path)
         self.custom_presets = list(self.quality_preferences["custom_presets"])
         self.settings_ui_mode = self.quality_preferences["ui_mode"]
+        page_turn_mode = load_page_turn_mode(self.settings_path)
+        self.page_turn_mode = page_turn_mode if page_turn_mode in PAGE_TURN_MODES else "slide"
         self.embedded = embedded
         self.index = min(max(0, initial_page_index), max(0, len(pages) - 1))
         self.is_fullscreen = False
@@ -583,6 +596,19 @@ class SpreadWindow(QMainWindow):
         self.warm_display_pool.setMaxThreadCount(2)
         self.last_disk_cache_prune_signature: tuple[str, tuple[int, ...]] | None = None
         self.fast_resize_render = False
+        # Page turns are a visual transaction around the existing logical
+        # navigation path.  ``index`` is committed immediately, while the
+        # layer holds a page-only snapshot until the destination is decoded.
+        self.page_turn_layer = None
+        self.page_turn_wait_timer = QTimer(self)
+        self.page_turn_wait_timer.setSingleShot(True)
+        self.page_turn_wait_timer.timeout.connect(self._page_turn_wait_timeout)
+        self.page_turn_waiting = False
+        self.page_turn_active = False
+        self.page_turn_target_index: int | None = None
+        self.page_turn_old_surface = None
+        self.page_turn_forward_from_left = False
+        self._page_turn_force_instant = False
         self.resize_quality_delay_ms = 180
         self.resize_quality_timer = QTimer(self)
         self.resize_quality_timer.setSingleShot(True)
@@ -656,6 +682,7 @@ class SpreadWindow(QMainWindow):
         self.next_book_banner.setCursor(Qt.ArrowCursor)
         self.viewport = SpreadViewport(image_host)
         self.page_layout = self.viewport.page_layout
+        self._ensure_page_turn_layer()
         # Keep the established pane attributes as compatibility aliases for
         # rendering, input filters and extension code while the viewport owns
         # only their geometry.
@@ -674,6 +701,21 @@ class SpreadWindow(QMainWindow):
         self.resize(1400, 900)
         self.position_reading_info_overlay()
         self.render_spread()
+
+    def _ensure_page_turn_layer(self) -> None:
+        """Create the page-only animation surface when the optional layer exists."""
+        if self.page_turn_layer is not None or PageTurnLayer is None:
+            return
+        try:
+            layer = PageTurnLayer(self.viewport)
+        except (RuntimeError, TypeError, ValueError):
+            self.page_turn_layer = None
+            return
+        self.page_turn_layer = layer
+        layer.hide()
+        finished = getattr(layer, "finished", None)
+        if finished is not None and hasattr(finished, "connect"):
+            finished.connect(self._page_turn_finished)
 
     def build_controls(self) -> QWidget:
         scroll = QScrollArea(self)
@@ -800,6 +842,24 @@ class SpreadWindow(QMainWindow):
             layout_row.addWidget(button)
         layout.addLayout(layout_row)
         layout.addWidget(self.help_label(tr("見開きを含む1枚の画像は、単ページで中央に大きく表示します。")))
+
+        page_turn_title = QLabel(tr("ページ送りの効果"), controls)
+        page_turn_title.setStyleSheet("font-weight: bold; font-size: 15px; margin-top: 8px;")
+        layout.addWidget(page_turn_title)
+        self.page_turn_mode_combo = QComboBox(controls)
+        self.page_turn_mode_combo.setAccessibleName(tr("ページ送りの効果"))
+        self.page_turn_mode_combo.addItem(tr("横スライド"), "slide")
+        self.page_turn_mode_combo.addItem(tr("紙めくり"), "curl")
+        self.page_turn_mode_combo.addItem(tr("フェード"), "fade")
+        self.page_turn_mode_combo.addItem(tr("即時切替"), "instant")
+        self.page_turn_mode_combo.currentIndexChanged.connect(self.on_page_turn_mode_changed)
+        selected_page_turn_index = self.page_turn_mode_combo.findData(self.page_turn_mode)
+        if selected_page_turn_index >= 0:
+            self.page_turn_mode_combo.blockSignals(True)
+            self.page_turn_mode_combo.setCurrentIndex(selected_page_turn_index)
+            self.page_turn_mode_combo.blockSignals(False)
+        layout.addWidget(self.page_turn_mode_combo)
+        layout.addWidget(self.help_label(tr("Macで「視差効果を減らす」がオンのときは即時切替になります。")))
 
         spread_title = QLabel(tr("見開き調整"), controls)
         spread_title.setStyleSheet("font-weight: bold; font-size: 15px; margin-top: 8px;")
@@ -933,6 +993,18 @@ class SpreadWindow(QMainWindow):
     def select_page_layout(self, mode: str) -> None:
         self.set_page_layout(mode)
         self.update_reader_action_states()
+
+    def on_page_turn_mode_changed(self) -> None:
+        combo = getattr(self, "page_turn_mode_combo", None)
+        mode = combo.currentData() if combo is not None else None
+        if mode not in PAGE_TURN_MODES:
+            return
+        self.page_turn_mode = str(mode)
+        try:
+            save_page_turn_mode(self.settings_path, self.page_turn_mode)
+        except (OSError, ValueError):
+            self.statusBar().showMessage(tr("ページ送り設定を保存できませんでした。"), 3000)
+        self.cancel_page_turn()
 
     def make_reader_action(self, action: str, parent: QWidget, *, compact: bool = False) -> ShortcutButton:
         callback = lambda: self.invoke_reader_action(action)
@@ -1123,6 +1195,7 @@ class SpreadWindow(QMainWindow):
         zoom = max(0.01, float(zoom))
         if normal_range:
             zoom = min(MAX_ZOOM_FACTOR, max(MIN_ZOOM_FACTOR, zoom))
+        self.cancel_page_turn()
         self.viewport.set_zoom_factor(zoom, anchor=anchor, top=top)
         if focus_page:
             self.viewport.focus_content_rect(self.current_page_image_rect(), top=top)
@@ -1265,6 +1338,7 @@ class SpreadWindow(QMainWindow):
             self.update_reading_info()
             return True
         self.reading_page_input_dirty = False
+        self.cancel_page_turn()
         self.clear_queued_visible_requests()
         self.index = target_index
         self.invalidate_prefetch_for_navigation()
@@ -1369,6 +1443,7 @@ class SpreadWindow(QMainWindow):
         persist: bool = True,
         request_prefetch: bool = True,
     ) -> None:
+        self.cancel_page_turn()
         is_original = preset.get("mode") == "original"
         if not is_original:
             self.set_engine_controls(preset)
@@ -1543,6 +1618,7 @@ class SpreadWindow(QMainWindow):
         )
 
     def on_original_compare_changed(self) -> None:
+        self.cancel_page_turn()
         visible_indexes = self.visible_page_indexes()
         self.clear_queued_display_requests()
         self.display_pixmap_cache.clear()
@@ -1612,6 +1688,7 @@ class SpreadWindow(QMainWindow):
             self.on_processing_settings_changed()
 
     def on_processing_settings_changed(self) -> None:
+        self.cancel_page_turn()
         self.processing_generation += 1
         self.prefetch_suspended = False
         self.processed_pages = [None] * len(self.pages)
@@ -1753,6 +1830,7 @@ class SpreadWindow(QMainWindow):
                     if moved > CLICK_DRAG_TOLERANCE_PX:
                         self.mouse_dragging = True
                 if self.mouse_dragging and self.mouse_press_button == Qt.LeftButton:
+                    self.cancel_page_turn()
                     previous_position = self.mouse_last_global_position or current_position
                     self.viewport.pan_by(
                         round(current_position.x() - previous_position.x()),
@@ -1824,6 +1902,203 @@ class SpreadWindow(QMainWindow):
         self.mouse_last_global_position = None
         self.mouse_dragging = False
 
+    def _page_turn_animation_mode(self) -> str | None:
+        """Return the visual effect usable for a normal turn right now."""
+        mode = self.page_turn_mode
+        if mode not in PAGE_TURN_MODES or mode == "instant":
+            return None
+        if self._page_turn_force_instant or self.is_closing:
+            return None
+        if not getattr(self, "page_turn_layer", None) or not self.viewport.is_fit():
+            return None
+        # A hidden reader (including most headless unit tests) has no stable
+        # backing surface to animate.  The logical navigation still proceeds.
+        if not self.isVisible() or self.reading_info_panel.isVisible() and QApplication.activeModalWidget() is not None:
+            return None
+        try:
+            if prefers_reduced_motion():
+                return None
+        except (AttributeError, OSError, RuntimeError):
+            return None
+        if self.fast_resize_render:
+            return None
+        return mode
+
+    def _page_turn_label_items(self) -> tuple[tuple[QLabel, int], ...]:
+        pane_indexes = getattr(self, "pane_page_indexes", {})
+        items = []
+        for name, label in (("left", self.left), ("right", self.right)):
+            index = pane_indexes.get(name, -1)
+            if 0 <= index < len(self.pages) and not label.isHidden():
+                items.append((label, index))
+        return tuple(items)
+
+    def _page_turn_labels(self) -> tuple[QLabel, ...]:
+        return tuple(label for label, _index in self._page_turn_label_items())
+
+    def _page_turn_surface_ready(self) -> bool:
+        for label in self._page_turn_labels():
+            pixmap = label.pixmap()
+            if pixmap is None or pixmap.isNull():
+                return False
+        return True
+
+    @staticmethod
+    def _valid_page_turn_surface(surface) -> bool:
+        return surface is not None and hasattr(surface, "isNull") and not surface.isNull()
+
+    def _capture_page_turn_surface(self):
+        if not callable(capture_page_surface):
+            return None
+        try:
+            return capture_page_surface(self.viewport)
+        except (RuntimeError, TypeError, ValueError):
+            return None
+
+    def _page_turn_target_ready(self) -> bool:
+        """Whether the current target has one complete desired/fallback pair."""
+        labels = self._page_turn_labels()
+        desired = [self.desired_display_keys.get(id(label)) for label in labels]
+        fallback = [self.fallback_display_keys.get(id(label)) for label in labels]
+
+        def ready(keys: list[tuple | None]) -> bool:
+            return all(key is None or key in self.display_pixmap_cache for key in keys)
+
+        # ``apply_ready_spread_pixmaps`` uses the same all-or-fallback rule;
+        # keeping this predicate identical prevents a half-spread animation.
+        if not ready(desired) and not ready(fallback):
+            return False
+        return self._page_turn_surface_ready()
+
+    def _page_turn_forward_from_left(self, step: int) -> bool:
+        """Map semantic next/previous to the layer's physical direction.
+
+        ``True`` means that the old surface exits right (the curl opens from
+        the left).  A forward turn follows the reading direction; therefore
+        RTL-next and LTR-previous use ``True``.
+        """
+        forward = step > 0
+        return forward if self.reading_direction == "rtl" else not forward
+
+    def _begin_page_turn(self, target_index: int, step: int, mode: str) -> bool:
+        if not self._page_turn_surface_ready():
+            return False
+        old_surface = self._capture_page_turn_surface()
+        if not self._valid_page_turn_surface(old_surface):
+            return False
+        layer = self.page_turn_layer
+        if layer is None:
+            return False
+        self.page_turn_target_index = target_index
+        self.page_turn_old_surface = old_surface
+        self.page_turn_forward_from_left = self._page_turn_forward_from_left(step)
+        self.page_turn_waiting = True
+        self.page_turn_active = False
+        self.page_turn_wait_timer.start(PAGE_TURN_WAIT_TIMEOUT_MS)
+        try:
+            layer.hold(old_surface)
+            layer.show()
+            layer.raise_()
+        except (RuntimeError, TypeError, ValueError):
+            self.cancel_page_turn()
+            return False
+        return True
+
+    def _maybe_start_page_turn(self) -> None:
+        if not self.page_turn_waiting or self.is_closing:
+            return
+        if self.page_turn_target_index != self.index:
+            self.cancel_page_turn()
+            return
+        if not self._page_turn_target_ready():
+            return
+        layer = self.page_turn_layer
+        if layer is None or not self._valid_page_turn_surface(self.page_turn_old_surface):
+            self.cancel_page_turn()
+            return
+        # ``capture_page_surface`` paints only the viewport's page labels, so
+        # it remains safe to capture while the transparent held layer exists.
+        incoming = self._capture_page_turn_surface()
+        if not self._valid_page_turn_surface(incoming):
+            return
+        self.page_turn_wait_timer.stop()
+        self.page_turn_waiting = False
+        self.page_turn_active = True
+        try:
+            layer.hold(self.page_turn_old_surface)
+            layer.show()
+            layer.raise_()
+            started = layer.play(
+                incoming,
+                self.page_turn_mode,
+                self.page_turn_forward_from_left,
+            )
+            if started is False:
+                self._page_turn_wait_timeout()
+        except (RuntimeError, TypeError, ValueError):
+            self._page_turn_wait_timeout()
+
+    def _page_turn_finished(self) -> None:
+        if not self.page_turn_active:
+            return
+        self.page_turn_active = False
+        self.page_turn_waiting = False
+        self.page_turn_wait_timer.stop()
+        layer = self.page_turn_layer
+        if layer is not None:
+            layer.hide()
+        self.page_turn_old_surface = None
+        self.page_turn_target_index = None
+        # A correction may have completed during the motion; let the ordinary
+        # atomic display path choose desired/fallback for the committed page.
+        self.render_spread(high_quality=not self.fast_resize_render)
+
+    def _page_turn_wait_timeout(self) -> None:
+        if not self.page_turn_waiting and not self.page_turn_active:
+            return
+        # Do not leave a stale overlay over a page after a broken/slow decode.
+        # The reader remains usable and subsequent display completions can still
+        # populate the normal cache; the status message explains the fallback.
+        self.page_turn_waiting = False
+        # Keep the atomic display guard enabled for the fallback render below;
+        # otherwise a missing destination would clear the old labels.
+        self.page_turn_active = True
+        layer = self.page_turn_layer
+        if layer is not None:
+            try:
+                layer.cancel()
+            except (RuntimeError, TypeError, ValueError):
+                pass
+            layer.hide()
+        self.page_turn_target_index = None
+        self.render_spread(high_quality=not self.fast_resize_render)
+        self.page_turn_active = False
+        self.page_turn_old_surface = None
+        self.statusBar().showMessage(tr("ページ送りの準備に時間がかかっています。即時切替で継続します。"))
+
+    def cancel_page_turn(self) -> None:
+        """Invalidate a visual turn without changing the already committed index."""
+        self.page_turn_wait_timer.stop()
+        self.page_turn_waiting = False
+        self.page_turn_active = False
+        self.page_turn_target_index = None
+        self.page_turn_old_surface = None
+        layer = getattr(self, "page_turn_layer", None)
+        if layer is not None:
+            try:
+                layer.cancel()
+            except (RuntimeError, TypeError, ValueError):
+                pass
+            layer.hide()
+
+    def _move_by_instant(self, step: int) -> None:
+        previous = self._page_turn_force_instant
+        self._page_turn_force_instant = True
+        try:
+            self.move_by(step)
+        finally:
+            self._page_turn_force_instant = previous
+
     def handle_reader_click(self, action: str | None, one_page: bool = False) -> bool:
         if self.reading_info_visible:
             self.dismiss_reading_overlay()
@@ -1832,14 +2107,17 @@ class SpreadWindow(QMainWindow):
             self.toggle_reading_info()
             return True
         if action == "next":
-            self.move_by(1 if one_page else self.page_turn_step())
+            step = 1 if one_page else self.page_turn_step()
+            (self._move_by_instant if one_page else self.move_by)(step)
             return True
         if action == "previous":
-            self.move_by(-1 if one_page else -self.page_turn_step())
+            step = -1 if one_page else -self.page_turn_step()
+            (self._move_by_instant if one_page else self.move_by)(step)
             return True
         return False
 
     def resizeEvent(self, event) -> None:
+        self.cancel_page_turn()
         self.capture_auto_page_focus_for_resize()
         super().resizeEvent(event)
         self.position_reading_info_overlay()
@@ -1935,9 +2213,9 @@ class SpreadWindow(QMainWindow):
         elif action == "previous":
             self.move_by(-self.page_turn_step())
         elif action == "forward_one":
-            self.move_by(1)
+            self._move_by_instant(1)
         elif action == "back_one":
-            self.move_by(-1)
+            self._move_by_instant(-1)
         elif action == "zoom_in":
             self.zoom_in()
         elif action == "zoom_out":
@@ -1991,6 +2269,7 @@ class SpreadWindow(QMainWindow):
         mode = "single" if mode == "single" else "spread"
         if mode == self.page_layout_mode:
             return
+        self.cancel_page_turn()
         self.page_layout_mode = mode
         if mode == "spread":
             self.index = standard_spread_index(self.index, self.cover_single)
@@ -2024,7 +2303,40 @@ class SpreadWindow(QMainWindow):
             next_index = 0
         else:
             next_index = self.index + step
-        self.index = max(0, min(len(self.pages) - 1, next_index))
+        target_index = max(0, min(len(self.pages) - 1, next_index))
+        if (self.page_turn_waiting or self.page_turn_active) and target_index == previous_index:
+            # At a clamped endpoint, repeated input must not cancel the held
+            # outgoing frame and expose the not-yet-decoded destination.
+            if self.page_turn_waiting:
+                self.page_turn_wait_timer.start(PAGE_TURN_WAIT_TIMEOUT_MS)
+            return
+        if self.page_turn_waiting and target_index != previous_index and not self._page_turn_force_instant:
+            if self._page_turn_animation_mode() is None:
+                self.cancel_page_turn()
+                self._commit_navigation(target_index, previous_index)
+                return
+            # Keep the original outgoing snapshot while a cold destination is
+            # decoding.  The newest logical target replaces the stale pending
+            # target, so a rapid next-next gesture never flashes a blank page.
+            self.page_turn_target_index = target_index
+            self.page_turn_forward_from_left = self._page_turn_forward_from_left(step)
+            self.page_turn_wait_timer.start(PAGE_TURN_WAIT_TIMEOUT_MS)
+            self._commit_navigation(target_index, previous_index)
+            self._maybe_start_page_turn()
+            return
+        if self.page_turn_active or self.page_turn_waiting:
+            # The current logical target is already committed.  A new input
+            # wins immediately rather than queueing stale visual frames.
+            self.cancel_page_turn()
+        mode = self._page_turn_animation_mode() if target_index != previous_index else None
+        if mode is not None and self._begin_page_turn(target_index, step, mode):
+            self._commit_navigation(target_index, previous_index)
+            self._maybe_start_page_turn()
+            return
+        self._commit_navigation(target_index, previous_index)
+
+    def _commit_navigation(self, target_index: int, previous_index: int) -> None:
+        self.index = target_index
         if self.index != previous_index:
             self.clear_queued_visible_requests()
             self.record_navigation_speed(abs(self.index - previous_index))
@@ -2130,6 +2442,7 @@ class SpreadWindow(QMainWindow):
         self.setFocus(Qt.ActiveWindowFocusReason)
 
     def toggle_fullscreen(self) -> None:
+        self.cancel_page_turn()
         self.is_fullscreen = not self.is_fullscreen
         fullscreen_target = self.window() if self.embedded else self
         if self.is_fullscreen:
@@ -2229,11 +2542,13 @@ class SpreadWindow(QMainWindow):
 
     def toggle_controls(self) -> None:
         self.dismiss_reading_overlay()
+        self.cancel_page_turn()
         self.controls_visible = not self.controls_visible
         self.controls_panel.setVisible(self.controls_visible)
         self.render_spread()
 
     def swap_spread_order(self) -> None:
+        self.cancel_page_turn()
         self.spread_order = "rtl" if self.spread_order == "ltr" else "ltr"
         self.render_spread()
         self.update_spread_status()
@@ -2242,6 +2557,7 @@ class SpreadWindow(QMainWindow):
     def reset_spread_alignment(self) -> None:
         if not self.pages:
             return
+        self.cancel_page_turn()
         self.index = standard_spread_index(self.index, self.cover_single)
         self.spread_order = default_spread_order(self.reading_direction)
         self.render_spread()
@@ -2492,10 +2808,19 @@ class SpreadWindow(QMainWindow):
             for label, key in desired:
                 if key is not None and key in self.display_pixmap_cache:
                     self.show_display_pixmap(label, key)
+            self._maybe_start_page_turn()
             return
 
         selected = desired if ready(desired) else fallback if ready(fallback) else None
         if selected is None:
+            # While a cold turn is waiting (or its timeout is falling back),
+            # retain the already-painted old labels. Clearing them here would
+            # expose a black viewport before the destination/fallback decode
+            # arrives, defeating the page-only held frame.
+            if (self.page_turn_waiting or self.page_turn_active) and self._valid_page_turn_surface(
+                self.page_turn_old_surface
+            ):
+                return
             for label, key in desired:
                 if key is not None:
                     self.clear_display_pixmap(label)
@@ -2505,6 +2830,7 @@ class SpreadWindow(QMainWindow):
                 self.clear_display_pixmap(label)
                 continue
             self.show_display_pixmap(label, key)
+        self._maybe_start_page_turn()
 
     def show_display_pixmap(self, label: QLabel, key: tuple) -> None:
         pixmap = self.display_pixmap_cache[key]
@@ -3079,6 +3405,7 @@ class SpreadWindow(QMainWindow):
             super().closeEvent(event)
             return
         self.is_closing = True
+        self.cancel_page_turn()
         self.prefetch_suspended = True
         self.processing_generation += 1
         self.resize_quality_timer.stop()
