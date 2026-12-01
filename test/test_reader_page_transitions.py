@@ -112,10 +112,12 @@ def test_cold_turn_keeps_original_outgoing_surface_for_rapid_navigation(reader) 
         patch.object(viewer_module, "prefers_reduced_motion", return_value=False),
         patch.object(window, "_page_turn_surface_ready", return_value=True),
         patch.object(window, "_page_turn_target_ready", return_value=False),
+        patch.object(window.page_turn_layer, "repaint") as repaint,
     ):
         window.move_by(2)
         assert window.index == 2
         assert window.page_turn_waiting
+        repaint.assert_called_once()
         assert not window.page_turn_layer.outgoing_pixmap.isNull()
         first_outgoing = window.page_turn_layer.outgoing_pixmap.toImage().pixelColor(0, 0)
         window.on_display_image_done(("late-correction",), QImage(8, 8, QImage.Format_RGB32), 1)
@@ -153,6 +155,30 @@ def test_shift_one_page_turn_is_always_instant(reader) -> None:
     assert not window.page_turn_active
 
 
+def test_shift_interrupt_does_not_flash_when_cold_turn_is_waiting(reader) -> None:
+    window, _settings_path, _qapp = reader
+    window.fast_resize_render = False
+    outgoing = QPixmap(32, 32)
+    outgoing.fill(QColor(230, 40, 60))
+    window.left.setPixmap(outgoing)
+    window.right.setPixmap(outgoing)
+    with (
+        patch.object(viewer_module, "capture_page_surface", return_value=outgoing),
+        patch.object(viewer_module, "prefers_reduced_motion", return_value=False),
+        patch.object(window, "_page_turn_surface_ready", return_value=True),
+        patch.object(window, "_page_turn_target_ready", return_value=False),
+    ):
+        window.move_by(2)
+        assert window.page_turn_waiting
+        window._move_by_instant(1)
+
+    assert window.index == 3
+    assert not window.page_turn_waiting
+    assert not window.page_turn_active
+    assert not window.left.pixmap().isNull()
+    assert not window.right.pixmap().isNull()
+
+
 def test_reduced_motion_disables_visual_turn_but_keeps_navigation(reader) -> None:
     window, _settings_path, _qapp = reader
     with patch.object(viewer_module, "prefers_reduced_motion", return_value=True):
@@ -160,6 +186,47 @@ def test_reduced_motion_disables_visual_turn_but_keeps_navigation(reader) -> Non
     assert window.index == 2
     assert not window.page_turn_waiting
     assert not window.page_turn_active
+
+
+def test_finish_keeps_incoming_frame_when_late_render_has_no_complete_pair(reader) -> None:
+    window, _settings_path, _qapp = reader
+    incoming = QPixmap(32, 32)
+    incoming.fill(QColor(40, 120, 220))
+    window.left.setPixmap(incoming)
+    window.right.setPixmap(incoming)
+    window.page_turn_active = True
+    window.page_turn_old_surface = incoming
+
+    def late_render(**_kwargs) -> None:
+        # Model a correction/source identity change arriving exactly at the
+        # animation endpoint: neither desired nor fallback is ready yet.
+        for label in (window.left, window.right):
+            window.desired_display_keys[id(label)] = ("late-desired", id(label))
+            window.fallback_display_keys[id(label)] = ("late-fallback", id(label))
+        window.apply_ready_spread_pixmaps()
+
+    with patch.object(window, "render_spread", side_effect=late_render):
+        window._page_turn_finished()
+
+    assert not window.page_turn_active
+    assert window.page_turn_old_surface is None
+    assert not window.left.pixmap().isNull()
+    assert not window.right.pixmap().isNull()
+
+
+def test_warm_display_pass_waits_until_page_turn_finishes(reader) -> None:
+    window, _settings_path, _qapp = reader
+    window.page_turn_active = True
+    with patch.object(window, "warm_display_pixmap_cache") as warm:
+        window.warm_nearby_display_cache()
+    warm.assert_not_called()
+    assert window.display_warm_timer.isActive()
+
+    window.page_turn_active = False
+    window.display_warm_timer.stop()
+    with patch.object(window, "warm_display_pixmap_cache") as warm:
+        window.warm_nearby_display_cache()
+    warm.assert_called_once()
 
 
 @pytest.mark.parametrize("mode", ["slide", "curl", "fade"])
@@ -172,11 +239,17 @@ def test_late_correction_preserves_animation_then_reveals_corrected_pair(reader,
     window.page_turn_mode_combo.setCurrentIndex(window.page_turn_mode_combo.findData(mode))
     with patch.object(viewer_module, "prefers_reduced_motion", return_value=False):
         window.invoke_reader_action("next")
+    layer = window.page_turn_layer
+    # Stop the monotonic completion deadline before any worker drain or event
+    # processing can advance the visual turn past the correction checkpoint.
+    end_timer = getattr(layer, "_end_timer", None)
+    if end_timer is not None:
+        end_timer.stop()
     assert window.visible_display_pool.waitForDone(3000)
     app.processEvents()
-    layer = window.page_turn_layer
     assert window.page_turn_active and window.index == 2
-    layer.animation.pause()
+    if end_timer is None:  # Compatibility with the pre-monotonic layer.
+        layer.animation.pause()
     original_frame = layer.incoming_pixmap.cacheKey()
     for index in (2, 3):
         path = settings.parent / f"corrected-{index}.png"
@@ -186,8 +259,12 @@ def test_late_correction_preserves_animation_then_reveals_corrected_pair(reader,
     assert window.visible_display_pool.waitForDone(3000)
     app.processEvents()
     assert layer.incoming_pixmap.cacheKey() == original_frame
-    layer.animation.resume()
-    layer.animation.setCurrentTime(layer.animation.duration())
+    finish = getattr(layer, "_finish", None)
+    if callable(finish):
+        finish()
+    else:  # Compatibility with the pre-monotonic layer during the transition.
+        layer.animation.resume()
+        layer.animation.setCurrentTime(layer.animation.duration())
     assert not window.page_turn_active and layer.isHidden()
     for label in (window.left, window.right):
         key = window.shown_display_keys[id(label)]

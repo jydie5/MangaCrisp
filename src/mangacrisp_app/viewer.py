@@ -1999,6 +1999,10 @@ class SpreadWindow(QMainWindow):
             layer.hold(old_surface)
             layer.show()
             layer.raise_()
+            # Paint the held frame synchronously before render_spread can
+            # replace the underlying labels. Otherwise the newly selected
+            # destination can be visible for one compositor frame.
+            layer.repaint()
         except (RuntimeError, TypeError, ValueError):
             self.cancel_page_turn()
             return False
@@ -2041,17 +2045,19 @@ class SpreadWindow(QMainWindow):
     def _page_turn_finished(self) -> None:
         if not self.page_turn_active:
             return
-        self.page_turn_active = False
         self.page_turn_waiting = False
         self.page_turn_wait_timer.stop()
         layer = self.page_turn_layer
         if layer is not None:
             layer.hide()
-        self.page_turn_old_surface = None
         self.page_turn_target_index = None
         # A correction may have completed during the motion; let the ordinary
         # atomic display path choose desired/fallback for the committed page.
+        # Keep the old snapshot guard active during this render so a late
+        # source/correction invalidation cannot clear the just-finished frame.
         self.render_spread(high_quality=not self.fast_resize_render)
+        self.page_turn_active = False
+        self.page_turn_old_surface = None
 
     def _page_turn_wait_timeout(self) -> None:
         if not self.page_turn_waiting and not self.page_turn_active:
@@ -2327,7 +2333,28 @@ class SpreadWindow(QMainWindow):
         if self.page_turn_active or self.page_turn_waiting:
             # The current logical target is already committed.  A new input
             # wins immediately rather than queueing stale visual frames.
+            instant_hold = None
+            if self._page_turn_force_instant:
+                if self.page_turn_waiting:
+                    instant_hold = self.page_turn_old_surface
+                elif self.page_turn_active:
+                    # The active layer already owns the current incoming
+                    # surface; reuse it instead of allocating another full
+                    # viewport snapshot for a quick Shift turn.
+                    instant_hold = getattr(self.page_turn_layer, "incoming_pixmap", None)
             self.cancel_page_turn()
+            if self._valid_page_turn_surface(instant_hold):
+                # Shift/one-page navigation is intentionally instant, but a
+                # cold destination still needs the previous visible frame as
+                # an atomic guard while its fallback decode is pending.
+                self.page_turn_active = True
+                self.page_turn_old_surface = instant_hold
+                try:
+                    self._commit_navigation(target_index, previous_index)
+                finally:
+                    self.page_turn_active = False
+                    self.page_turn_old_surface = None
+                return
         mode = self._page_turn_animation_mode() if target_index != previous_index else None
         if mode is not None and self._begin_page_turn(target_index, step, mode):
             self._commit_navigation(target_index, previous_index)
@@ -2876,6 +2903,13 @@ class SpreadWindow(QMainWindow):
 
     def warm_nearby_display_cache(self) -> None:
         if self.is_closing:
+            return
+        if self.page_turn_active:
+            # The animation already owns the visible-frame budget.  Defer
+            # non-visible warm decodes until it ends so a longer curl/slide
+            # cannot compete with its paint cadence; the timer guarantees the
+            # warm pass is resumed after cancellation or completion.
+            self.display_warm_timer.start(DISPLAY_WARM_DEBOUNCE_MS)
             return
         indexes = prefetch_window_indexes(
             self.index,

@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import os
+from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QPixmap
+from PySide6.QtGui import QColor, QGuiApplication, QPixmap
+from PySide6.QtTest import QSignalSpy
 
 from mangacrisp_app.image_viewport import SpreadViewport
 from mangacrisp_app.page_turn import (
@@ -50,6 +52,11 @@ def _render(layer: PageTurnLayer) -> QPixmap:
     frame.fill(QColor("#111111"))
     layer.render(frame)
     return frame
+
+
+def _render_at(layer: PageTurnLayer, progress: float) -> QPixmap:
+    with patch.object(layer, "_frame_progress", return_value=progress):
+        return _render(layer)
 
 
 def test_capture_is_viewport_clipped_and_excludes_sibling_overlay(qapp) -> None:
@@ -109,6 +116,7 @@ def test_hold_is_visible_mouse_through_and_paints_without_incoming(qapp) -> None
         qapp.processEvents()
         assert layer.parentWidget() is viewport
         assert layer.testAttribute(Qt.WA_TransparentForMouseEvents)
+        assert layer.testAttribute(Qt.WA_OpaquePaintEvent)
         assert layer.focusPolicy() == Qt.NoFocus
         assert layer.isVisible()
         assert _pixel(_render(layer), 120, 60).name() == "#d22a2a"
@@ -128,18 +136,14 @@ def test_slide_direction_and_duration_are_mirrored(qapp) -> None:
         incoming = _surface(viewport.size(), "#2a62d2")
         layer.hold(outgoing)
         assert layer.play(incoming, "slide", forward_from_left=True)
-        assert layer.animation.duration() == SLIDE_DURATION_MS
-        layer.animation.setCurrentTime(SLIDE_DURATION_MS // 2)
-        qapp.processEvents()
-        frame = _render(layer)
+        assert layer._end_timer.interval() == SLIDE_DURATION_MS
+        frame = _render_at(layer, 0.5)
         assert _pixel(frame, 30, 60).name() == "#2a62d2"
         assert _pixel(frame, 210, 60).name() == "#d22a2a"
 
         layer.hold(outgoing)
         assert layer.play(incoming, "slide", forward_from_left=False)
-        layer.animation.setCurrentTime(SLIDE_DURATION_MS // 2)
-        qapp.processEvents()
-        frame = _render(layer)
+        frame = _render_at(layer, 0.5)
         assert _pixel(frame, 30, 60).name() == "#d22a2a"
         assert _pixel(frame, 210, 60).name() == "#2a62d2"
         layer.cancel()
@@ -156,16 +160,12 @@ def test_fade_crossfades_without_direction_dependence(qapp) -> None:
         incoming = _surface(viewport.size(), "#2a62d2")
         layer.hold(outgoing)
         assert layer.play(incoming, "fade", forward_from_left=True)
-        assert layer.animation.duration() == FADE_DURATION_MS
-        layer.animation.setCurrentTime(FADE_DURATION_MS // 2)
-        qapp.processEvents()
-        left_forward = _pixel(_render(layer), 120, 60)
+        assert layer._end_timer.interval() == FADE_DURATION_MS
+        left_forward = _pixel(_render_at(layer, 0.5), 120, 60)
 
         layer.hold(outgoing)
         assert layer.play(incoming, "fade", forward_from_left=False)
-        layer.animation.setCurrentTime(FADE_DURATION_MS // 2)
-        qapp.processEvents()
-        left_reverse = _pixel(_render(layer), 120, 60)
+        left_reverse = _pixel(_render_at(layer, 0.5), 120, 60)
         assert abs(left_forward.red() - left_reverse.red()) <= 2
         assert abs(left_forward.blue() - left_reverse.blue()) <= 2
         assert 35 < left_forward.red() < 220
@@ -184,16 +184,12 @@ def test_curl_has_diagonal_corner_fold_and_mirrored_paint(qapp) -> None:
         incoming = _surface(viewport.size(), "#2a62d2")
         layer.hold(outgoing)
         assert layer.play(incoming, "curl", forward_from_left=True)
-        assert layer.animation.duration() == CURL_DURATION_MS
-        layer.animation.setCurrentTime(round(CURL_DURATION_MS * 0.10))
-        qapp.processEvents()
-        early = _render(layer)
+        assert layer._end_timer.interval() == CURL_DURATION_MS
+        early = _render_at(layer, 0.10)
         # The opening is a corner fold, not a full-height left-edge wipe.
         assert _pixel(early, 2, 8).name() == "#d22a2a"
         assert _pixel(early, 2, viewport.height() - 2).name() != "#d22a2a"
-        layer.animation.setCurrentTime(CURL_DURATION_MS // 2)
-        qapp.processEvents()
-        forward = _render(layer)
+        forward = _render_at(layer, 0.5)
         # The delayed top edge remains outgoing while the free lower corner
         # has already revealed the incoming surface/fold.
         assert _pixel(forward, viewport.width() - 20, 8).name() == "#d22a2a"
@@ -201,9 +197,7 @@ def test_curl_has_diagonal_corner_fold_and_mirrored_paint(qapp) -> None:
 
         layer.hold(outgoing)
         assert layer.play(incoming, "curl", forward_from_left=False)
-        layer.animation.setCurrentTime(CURL_DURATION_MS // 2)
-        qapp.processEvents()
-        reverse = _render(layer)
+        reverse = _render_at(layer, 0.5)
         assert _pixel(reverse, 20, 8).name() == "#d22a2a"
         assert _pixel(reverse, viewport.width() - 3, viewport.height() - 2).name() != "#d22a2a"
         layer.cancel()
@@ -229,9 +223,49 @@ def test_cancel_has_no_finished_signal_and_natural_end_cleans_before_emit(qapp) 
 
         layer.hold(outgoing)
         layer.play(incoming, "slide")
-        layer.animation.setCurrentTime(SLIDE_DURATION_MS)
-        qapp.processEvents()
+        spy = QSignalSpy(layer.finished)
+        assert spy.wait(1500)
         assert finished == [(False, True)]
         _close(layer, qapp)
+    finally:
+        _close(viewport, qapp)
+
+
+def test_display_updates_are_requested_only_during_playback(qapp, monkeypatch) -> None:
+    viewport = _small_viewport(qapp)
+    try:
+        layer = PageTurnLayer(viewport)
+        surface = _surface(viewport.size(), "#617283")
+        monkeypatch.setattr(QGuiApplication, "platformName", lambda: "cocoa")
+        layer.hold(surface)
+        assert layer._frame_window is None
+        assert layer.play(surface, "slide")
+        assert layer._frame_window is viewport.windowHandle()
+        assert not layer._frame_timer.isActive()
+        # A hidden window may receive no display callbacks. The bounded
+        # deadline must still release the surfaces and finish exactly once.
+        viewport.hide()
+        finished = QSignalSpy(layer.finished)
+        assert finished.wait(1500) and finished.count() == 1
+        assert layer._frame_window is None and not layer._end_timer.isActive()
+        assert layer.incoming_pixmap.isNull() and layer.outgoing_pixmap.isNull()
+    finally:
+        _close(viewport, qapp)
+
+
+def test_slide_progress_tracks_sub_16ms_frames_and_recovers_after_a_delay(qapp) -> None:
+    viewport = _small_viewport(qapp)
+    try:
+        layer = PageTurnLayer(viewport)
+        surface = _surface(viewport.size(), "#617283")
+        layer.hold(surface)
+        assert layer.play(surface, "slide")
+        duration = SLIDE_DURATION_MS * 1_000_000
+        with patch.object(layer, "_elapsed") as clock:
+            clock.nsecsElapsed.side_effect = (0, 8_333_333, 16_666_667, duration // 2, duration * 2)
+            start, first, second, middle, end = (layer._frame_progress() for _ in range(5))
+        assert start == 0 and 0 < first < second < middle
+        assert middle == 0.5 and end == 1.0
+        layer.cancel()
     finally:
         _close(viewport, qapp)
