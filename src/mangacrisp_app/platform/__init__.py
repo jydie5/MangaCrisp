@@ -47,8 +47,17 @@ __all__ = [
     "engine_executable_names",
     "open_directory",
     "play_capture_sound",
+    "prefers_reduced_motion",
     "subprocess_window_kwargs",
 ]
+
+
+def prefers_reduced_motion() -> bool:
+    if sys.platform == "darwin":
+        from mangacrisp_app.platform.macos import reduce_motion_enabled
+
+        return reduce_motion_enabled()
+    return False
 
 
 def create_screen_capture_backend() -> ScreenCaptureBackend:

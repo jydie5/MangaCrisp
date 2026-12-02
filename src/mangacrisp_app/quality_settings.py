@@ -2,13 +2,14 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
 
 from mangacrisp_app.branding import APP_SUPPORT_DIR
 
-
 DEFAULT_QUALITY_SETTINGS_PATH = APP_SUPPORT_DIR / "settings.json"
 QUALITY_SETTINGS_KEY = "quality"
+PAGE_TURN_MODES = ("slide", "curl", "fade", "instant")
 VALID_MODELS = {"models-se", "models-pro"}
 VALID_NOISE = {
     "models-se": {-1, 0, 1, 2, 3},
@@ -20,9 +21,36 @@ def load_settings_file(settings_path: Path) -> dict[str, Any]:
     try:
         with settings_path.expanduser().open("r", encoding="utf-8") as handle:
             value = json.load(handle)
-    except (FileNotFoundError, json.JSONDecodeError, OSError):
+    except (UnicodeError, json.JSONDecodeError, OSError):
         return {}
     return value if isinstance(value, dict) else {}
+
+
+def _save_setting(path: Path, key: str, value: Any) -> None:
+    path = path.expanduser()
+    settings = load_settings_file(path)
+    settings[key] = value
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=path.parent) as staging:
+        temporary_path = Path(staging) / path.name
+        temporary_path.write_text(
+            json.dumps(settings, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+        )
+        temporary_path.replace(path)
+
+
+def load_page_turn_mode(settings_path: Path | None) -> str:
+    settings = load_settings_file(settings_path or DEFAULT_QUALITY_SETTINGS_PATH)
+    mode = settings.get("page_turn_mode")
+    return mode if mode in PAGE_TURN_MODES else "slide"
+
+
+def save_page_turn_mode(settings_path: Path | None, mode: str) -> None:
+    if mode not in PAGE_TURN_MODES:
+        raise ValueError(f"Unknown page turn mode: {mode!r}")
+    _save_setting(
+        settings_path or DEFAULT_QUALITY_SETTINGS_PATH, "page_turn_mode", mode
+    )
 
 
 def validate_quality_preset(value: object) -> dict[str, Any] | None:
@@ -89,15 +117,12 @@ def save_quality_preferences(
         for item in custom_presets
         if (preset := validate_quality_preset(item)) is not None
     ]
-    settings = load_settings_file(path)
-    settings[QUALITY_SETTINGS_KEY] = {
-        "ui_mode": "manual" if ui_mode == "manual" else "simple",
-        "selected_preset": str(selected_preset or "自然"),
-        "custom_presets": valid_presets,
-    }
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary_path = path.with_suffix(path.suffix + ".tmp")
-    with temporary_path.open("w", encoding="utf-8") as handle:
-        json.dump(settings, handle, ensure_ascii=False, indent=2)
-        handle.write("\n")
-    temporary_path.replace(path)
+    _save_setting(
+        path,
+        QUALITY_SETTINGS_KEY,
+        {
+            "ui_mode": "manual" if ui_mode == "manual" else "simple",
+            "selected_preset": str(selected_preset or "自然"),
+            "custom_presets": valid_presets,
+        },
+    )
