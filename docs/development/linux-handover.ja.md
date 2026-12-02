@@ -2,6 +2,8 @@
 
 [English](linux-handover.md)
 
+次のLinux配布候補の取得方法と、Wayland・X11での実機確認項目は、[ページ送り・画質比較デモの引き継ぎ](page-turn-platform-handover.ja.md#linux)にまとめています。
+
 ## macOS beta 0.7.1b0.5 公開チェックポイント（2026-10-25）
 
 利用者はApple Silicon向けmacOS候補の公開を承認しました。現在のmain `b062dda`から、

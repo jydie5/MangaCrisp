@@ -1,6 +1,6 @@
 # Windows development handover
 
-For the next Windows build, verify the three demo pages, the `O` comparison and each page turn effect on the packaged reader. [Page turns and demo handover](../releases/macos-beta-0.7.1b0.6.md#receiving-checklist-for-windows-and-linux-maintainers)
+For the next Windows package, start with the [Windows candidate and native acceptance steps (日本語)](page-turn-platform-handover.ja.md#windows). The [Mac release notes](../releases/macos-beta-0.7.1b0.6.md) include screenshots and the accepted Mac results.
 
 This document is the starting point for continuing MangaCrisp on a Windows PC.
 The Windows version must preserve the completed macOS product behavior rather
