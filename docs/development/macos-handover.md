@@ -174,6 +174,19 @@ on `core/<topic>`.
 Do not move Windows work into the macOS adapter or add OS conditionals to the
 shared reader when a platform boundary already exists.
 
+## Deployment cleanup
+
+For both a local production install and a GitHub release, keep the installed
+`dist/MangaCrisp.app` and files awaiting acceptance or upload. Remove temporary
+build output and superseded test bundles, then launch the installed app and
+record the result and reclaimed space. [Shared deployment checklist](cross-platform-workflow.md#deployment-cleanup)
+
+On December 2, 2026, the local production install at `4ac7a0b` included page
+turn effects and the image quality demo. Removing old test bundles, distribution
+copies, the disposable build environment and temporary QA data increased free
+space by about 3.2 GB. The installed app passed signature verification and its
+startup smoke test after cleanup. GitHub publication awaits human acceptance.
+
 ## Remaining release boundaries
 
 - macOS signing and notarization remain a macOS release task.

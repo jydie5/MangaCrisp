@@ -53,6 +53,7 @@ before changing code, packaging, documentation, or release assets.
   for one operating system on another.
 - Generated files, local libraries, caches, signing credentials, and release
   artifacts must remain untracked.
+- Finish each deployment with the [cleanup and installed-app launch check](docs/development/cross-platform-workflow.md#deployment-cleanup).
 
 ## Public repository safety
 

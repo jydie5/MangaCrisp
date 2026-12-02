@@ -95,6 +95,22 @@ The following are intentionally local:
 If a Windows developer needs a local sample, use the redistributable archives
 under `demo/`.
 
+## Deployment cleanup
+
+The person deploying a build owns cleanup through the final launch check. This
+applies to local production installs and GitHub releases on macOS, Windows and Linux.
+
+1. Identify the installed app and the exact package and checksum needed for any
+   pending human check or upload. For a published release, verify the downloaded
+   package against its checksum before removing the local release archive.
+2. After verification, remove the job's build intermediates, staging and
+   extraction directories, superseded test apps, generated test libraries and
+   disposable worktree virtual environments that can be restored from `uv.lock`.
+   Check the paths and `git status` first. Preserve the current app, pending
+   delivery files, source edits, untracked work, personal libraries and settings.
+3. Launch the installed app after cleanup. Record the result, what was removed
+   and the disk space reclaimed in the handover.
+
 ## Pull request checklist
 
 - Scope is one of shared, Windows, macOS, or documentation.
