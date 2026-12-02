@@ -269,6 +269,8 @@ def main() -> None:
         str(BUILD_DIR),
         "--hidden-import",
         "mangacrisp_app.bookshelf",
+        "--collect-data",
+        "mangacrisp_app",
         "--hidden-import",
         "mangacrisp_app.library",
         "--hidden-import",

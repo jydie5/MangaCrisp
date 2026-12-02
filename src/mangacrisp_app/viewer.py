@@ -3569,12 +3569,15 @@ def main() -> None:
         from mangacrisp_app.bookshelf import BookshelfWindow
 
         if args.smoke_test:
+            from mangacrisp_app.bookshelf import quality_demo_pages
             from mangacrisp_app.library import (
                 LibraryPaths,
                 LibraryService,
                 save_library_settings,
             )
 
+            # A frozen build can start normally even when its sample pages were omitted.
+            quality_demo_pages()
             with TemporaryDirectory(prefix="mangacrisp-smoke-") as temporary_directory:
                 paths = LibraryPaths.for_base_dir(Path(temporary_directory))
                 save_library_settings(paths, library_dir_confirmed=True)

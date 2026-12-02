@@ -96,6 +96,22 @@ BOOK_SORT_LAST_OPENED = "last_opened"
 BOOK_SORT_CREATED = "created"
 BookSnapshot = tuple[Book, ReadingState | None]
 
+# These are ordinary image files rather than a registered book. Keeping the
+# path relative to the package also works from a source checkout and bundle.
+QUALITY_DEMO_DIR = Path(__file__).resolve().parent / "assets" / "quality_demo"
+QUALITY_DEMO_FILENAMES = ("01.png", "02.png", "03.png")
+
+
+def quality_demo_pages() -> list[Path]:
+    """Return the shipped originals, or fail clearly when packaging omitted one."""
+    pages = [QUALITY_DEMO_DIR / name for name in QUALITY_DEMO_FILENAMES]
+    missing = [path for path in pages if not path.is_file()]
+    if missing:
+        raise OSError(
+            "missing quality demo images: " + ", ".join(str(path) for path in missing)
+        )
+    return pages
+
 
 def volume_badge(title: str) -> str:
     match = re.search(r"第\s*([0-9０-９]+)\s*巻", title)
@@ -577,6 +593,14 @@ class BookshelfWindow(QMainWindow):
         header_subtitle.setWordWrap(True)
         header_block_layout.addWidget(header_subtitle)
         header_row.addWidget(header_block, 1)
+
+        self.quality_demo_button = QPushButton(tr("画質比較デモ"), root)
+        self.quality_demo_button.setObjectName("secondaryButton")
+        self.quality_demo_button.setToolTip(
+            tr("3枚の画像でページ送りとOキーの原画比較を試せます。")
+        )
+        self.quality_demo_button.clicked.connect(self.open_quality_demo)
+        header_row.addWidget(self.quality_demo_button)
 
         summary_card = QWidget(root)
         summary_card.setObjectName("librarySummaryCard")
@@ -1455,6 +1479,59 @@ class BookshelfWindow(QMainWindow):
             return
         self.open_book(book.id)
 
+    def _show_reader(
+        self, window: SpreadWindow, title: str, *, fullscreen: bool = False
+    ) -> None:
+        """Attach a reader to the stack and apply the common bookshelf sizing."""
+        self.active_reader = window
+        self.stack.addWidget(window)
+        self.stack.setCurrentWidget(window)
+        self.setWindowTitle(f"{APP_NAME} - {title}")
+        if fullscreen:
+            window.toggle_fullscreen()
+        elif not self.isMaximized():
+            screen = self.screen()
+            geometry = screen.availableGeometry() if screen is not None else None
+            self.resize(preferred_reader_size(geometry))
+        window.setFocus(Qt.ActiveWindowFocusReason)
+
+    def open_quality_demo(self) -> None:
+        """Open the bundled quality gallery without creating a library book."""
+        try:
+            pages = quality_demo_pages()
+        except OSError as exc:
+            self.status_label.setText(tr("画質比較デモを開けません: {error}", error=exc))
+            return
+
+        self.close_active_reader(return_to_bookshelf=False)
+        try:
+            window = SpreadWindow(
+                pages,
+                tr("画質比較デモ"),
+                close_callback=self.on_reader_closed,
+                settings_path=self.library.paths.settings_path,
+                embedded=True,
+                parent=self.stack,
+                initial_page_layout="single",
+                initial_quality_preset="自然",
+            )
+        except Exception as exc:  # noqa: BLE001 - reader startup must fail recoverably.
+            self.status_label.setText(tr("画質比較デモを開けません: {error}", error=exc))
+            return
+
+        hint = QLabel(tr("画質比較デモ: ←/→でページ送り、Oで原画比較。"), window.statusBar())
+        hint.setObjectName("qualityDemoHint")
+        hint.setStyleSheet("color: #aaaaaa; padding: 0 6px;")
+        hint.setToolTip(tr("3枚の画像でページ送りとOキーの原画比較を試せます。"))
+        window.statusBar().addPermanentWidget(hint)
+        # Keep the status bar quiet after the first-use cue; the bookshelf
+        # button tooltip and the reader's center controls remain discoverable.
+        hint_timer = QTimer(hint)
+        hint_timer.setSingleShot(True)
+        hint_timer.timeout.connect(hint.hide)
+        hint_timer.start(10000)
+        self._show_reader(window, tr("画質比較デモ"))
+
     def open_book(self, book_id: str, fullscreen: bool = False) -> None:
         book = self.library.books.get(book_id)
         if book is None:
@@ -1505,17 +1582,7 @@ class BookshelfWindow(QMainWindow):
             initial_page_layout=initial_page_layout,
             initial_quality_preset=initial_quality_preset,
         )
-        self.active_reader = window
-        self.stack.addWidget(window)
-        self.stack.setCurrentWidget(window)
-        self.setWindowTitle(f"{APP_NAME} - {book.title}")
-        if fullscreen:
-            window.toggle_fullscreen()
-        elif not self.isMaximized():
-            screen = self.screen()
-            geometry = screen.availableGeometry() if screen is not None else None
-            self.resize(preferred_reader_size(geometry))
-        window.setFocus(Qt.ActiveWindowFocusReason)
+        self._show_reader(window, book.title, fullscreen=fullscreen)
 
     def open_next_book_from_window(self, current_book_id: str, window: SpreadWindow) -> None:
         next_book = next_book_after_reading(current_book_id, self.library.books.list_books())

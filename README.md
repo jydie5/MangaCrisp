@@ -304,6 +304,12 @@ layout. Full permission and recovery steps are in [INSTALL.md](INSTALL.md).
 
 ## Free demo books
 
+In builds with page turn effects, open **Image Quality Demo** from the bookshelf
+to try three sample pages without importing a book. Once enhancement finishes,
+press `O` to inspect the original lettering, fine lines and screentones. Press
+`O` again to see the enhanced page at the same position. Click either side of
+the page to turn it. Open settings with `P` to choose Slide, Page curl, Fade or Instant.
+
 The [`demo`](demo) directory contains three small ZIP files that can be dropped
 directly onto the bookshelf. They contain the English low-resolution exports of
 the first three *Pepper&Carrot* episodes. Art and story are by David Revoy, and
