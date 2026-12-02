@@ -218,6 +218,8 @@ def main() -> None:
         BUNDLE_IDENTIFIER,
         "--hidden-import",
         "mangacrisp_app.bookshelf",
+        "--collect-data",
+        "mangacrisp_app",
         "--hidden-import",
         "mangacrisp_app.library",
         "--hidden-import",
