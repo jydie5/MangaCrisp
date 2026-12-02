@@ -2,7 +2,7 @@
 
 [日本語](linux-handover.ja.md)
 
-For the next Linux build, test the packaged quality demo, the `O` comparison and page turns under Wayland and X11. [Page turns and demo handover](../releases/macos-beta-0.7.1b0.6.md#receiving-checklist-for-windows-and-linux-maintainers)
+For the next Linux package, start with the [Linux candidate and native acceptance steps (日本語)](page-turn-platform-handover.ja.md#linux). The [Mac release notes](../releases/macos-beta-0.7.1b0.6.md) include screenshots and the accepted Mac results.
 
 ## macOS beta 0.7.1b0.5 release checkpoint (2026-10-25)
 
