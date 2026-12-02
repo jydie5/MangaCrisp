@@ -19,6 +19,10 @@ of the original RAIV project and now follows its own product direction.
 
 ![On-demand translucent reading controls with shortcut badges](docs/images/reader-controls.png)
 
+![macOS b0.6 quality-demo bookshelf](docs/images/quality-demo-bookshelf-macos.png)
+
+![macOS b0.6 quality-demo reader](docs/images/quality-demo-macos.png)
+
 ![Lazy page overview opened from the reader](docs/images/page-overview.png)
 
 <details>
@@ -54,17 +58,19 @@ Trust only funding links published in this repository.
 
 The standalone build does not require Python, uv, or Terminal.
 
-### [Download MangaCrisp for macOS (Apple Silicon) — Beta 0.7.1b0.5](https://github.com/jydie5/MangaCrisp/releases/download/macos-beta-0.7.1b0.5/MangaCrisp-v0.7.1b0.5-macos-apple-silicon-standalone.zip)
+### [Download MangaCrisp for macOS (Apple Silicon) — Beta 0.7.1b0.6](https://github.com/jydie5/MangaCrisp/releases/download/macos-beta-0.7.1b0.6/MangaCrisp-v0.7.1b0.6-macos-apple-silicon-standalone.zip)
 
-This macOS beta adds reading-status filters and bulk actions, same-library
-record export/restore, and bookmark label/note editing. It protects history on
-same-source reimport and confirms the effective backup filename before replacing
-an existing file. Search, zoom/pan and lazy page overview remain included.
-See the [release notes](docs/releases/macos-beta-0.7.1b0.5.md).
+This macOS beta adds selectable page-turn effects (slide, paper curl, fade, or
+instant), a built-in Image Quality Demo with clean bundled originals, and
+visible-first correction/cache handling that avoids an empty cold frame. The
+earlier reading-status, record-backup, bookmark, search, zoom/pan, and lazy
+page-overview features remain included. The accepted Mac app is anchored at
+source `4ac7a0b`; see the [release notes](docs/releases/macos-beta-0.7.1b0.6.md)
+for the exact validation scope.
 
 1. Download the standalone ZIP from the link above.
 2. Unzip it and move `MangaCrisp.app` to Applications.
-3. On first launch, Control-click `MangaCrisp.app` and choose **Open**.
+3. If macOS blocks the first launch, follow the [macOS blocked-app troubleshooting steps](INSTALL.md#if-macos-blocks-the-app).
 
 The current beta is ad-hoc signed, without Apple Developer ID signing or notarization. See
 [INSTALL.md](INSTALL.md) for detailed installation and troubleshooting steps.
@@ -169,6 +175,8 @@ first capture. macOS users must also follow the
 - Continue to the next volume without leaving full screen
 - Reading-position persistence
 - Full-screen reading with a translucent progress overlay
+- Four page-turn effects, selected from Reading Settings with `P`
+- A clean built-in Image Quality Demo opened from the bookshelf
 - Automatic Real-CUGAN enhancement around the current reading position
 - Adaptive forward prefetch and a revolving backward cache
 - Non-blocking image decoding with immediate original-image fallback
@@ -202,9 +210,9 @@ immediately while enhancement catches up. After a processing error, moving to
 another page or changing quality settings allows automatic correction to retry.
 PDF and ZIP corrections are also reused after reopening the same source.
 
-Press `P` to open Reading Settings. Enable **Show original** to view the source
-page; disable it to return to the enhanced page. Pages at or above the default
-2234-pixel height threshold are left unchanged.
+Press `P` to open Reading Settings. Press `O` to compare the source page and the
+enhanced page; the comparison keeps the physical page and viewport in place.
+Pages at or above the default 2234-pixel height threshold are left unchanged.
 
 ### Quality modes
 
@@ -381,13 +389,13 @@ See the [development handover](docs/development/reading-records-handover.md)
 for restore behavior and native acceptance checks. The reader's built-in action
 registry also brings key dispatch, control badges and help into a common module;
 user-defined shortcut editing is not included yet. These reading-record changes
-ship in the macOS b0.5 and Windows b0.7 downloads above; Linux b0.4 still predates them.
+ship in the macOS b0.6 and Windows b0.7 downloads above; Linux b0.4 still predates them.
 
 ## Build from source
 
 ### Current source and platform release status
 
-The following features are in macOS Beta 0.7.1b0.5 and Windows Preview
+The following features are in macOS Beta 0.7.1b0.6 and Windows Preview
 0.7.1b0.7. The Linux download above is unchanged; its native verification and
 next release are tracked in the [Linux handover](docs/development/linux-handover.md).
 

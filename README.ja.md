@@ -10,6 +10,10 @@
 
 ![中央クリックで開く半透明の読書操作パネル](docs/images/ja/reader-controls.png)
 
+![macOS b0.6の画質比較デモ本棚](docs/images/quality-demo-bookshelf-macos.png)
+
+![macOS b0.6の画質比較デモ読書画面](docs/images/quality-demo-macos.png)
+
 ![読書画面から開く遅延生成のページ一覧](docs/images/ja/page-overview.png)
 
 <details>
@@ -47,16 +51,18 @@ MangaCrispは個人で開発している、MIT Licenseの無料ソフトウェ�
 
 一般ユーザーにPython、uv、ターミナル操作は不要です。
 
-### [MangaCrisp macOS版（Apple Silicon）Beta 0.7.1b0.5をダウンロード](https://github.com/jydie5/MangaCrisp/releases/download/macos-beta-0.7.1b0.5/MangaCrisp-v0.7.1b0.5-macos-apple-silicon-standalone.zip)
+### [MangaCrisp macOS版（Apple Silicon）Beta 0.7.1b0.6をダウンロード](https://github.com/jydie5/MangaCrisp/releases/download/macos-beta-0.7.1b0.6/MangaCrisp-v0.7.1b0.6-macos-apple-silicon-standalone.zip)
 
-読了状態の絞り込み・一括変更、同じ本棚の読書記録バックアップ、しおりラベル／メモ編集を
-追加しました。同じ原本の再登録で履歴が消える不具合と、バックアップ保存先の上書き確認も修正しています。
-検索・ズーム／パン・遅延ページ一覧も含みます。[リリース文書](docs/releases/macos-beta-0.7.1b0.5.md)を参照してください。
+ページ送りを横スライド・紙めくり・フェード・即時切替から選べるようにし、本棚から
+再配布可能な原画だけを使う「画質比較デモ」を開けるようにしました。表示中のページを
+優先する補正・キャッシュで、補正待ちの空フレームを避けます。読了状態、読書記録バックアップ、
+しおり、検索、ズーム／パン、遅延ページ一覧も含みます。受入済みMacアプリのソース来歴は
+`4ac7a0b`です。[リリース文書](docs/releases/macos-beta-0.7.1b0.6.md)を参照してください。
 
 1. 上のリンクからstandalone ZIPをダウンロードします。
 2. ZIPをダブルクリックして展開します。
 3. `MangaCrisp.app`を`アプリケーション`フォルダへ移動します。
-4. 初回だけ`MangaCrisp.app`をControlキーを押しながらクリックし、`開く`を選びます。
+4. 初回起動をmacOSに止められた場合は、[起動トラブルの手順](INSTALL.ja.md#開発元を確認できないと表示される場合)を確認してください。
 
 詳しい画面説明と起動できない場合の対処は[INSTALL.ja.md](INSTALL.ja.md)にあります。
 過去版とSHA-256チェックサムは
@@ -145,8 +151,7 @@ macOSでは[画面収録の許可手順](INSTALL.ja.md#キャプチャ用の画�
 - 完成した補正はキャッシュの容量・保存期間の範囲で残し、前のページへ戻ったときに再利用します。
 - PDF・ZIPも、同じファイルを開き直したときに補正済みキャッシュを再利用します。
 - 補正エラーで自動処理が止まった場合も、ページ移動や画質設定の変更で再試行します。
-- `P`キーで読書設定を開きます。
-- `原画を表示（OFFで補正版）`をONにすると原画、OFFにすると補正版です。
+- `P`キーで読書設定を開きます。`O`キーで原画と補正版を比較します。切り替えても物理ページとビューポート位置は変わりません。
 - `状態: 補正済み`になる前は、切り替えても同じ原画が表示される場合があります。
 - 縦2234px以上の画像は標準設定では補正を省略します。
 
@@ -184,6 +189,8 @@ Windows版はVulkan対応GPUを使用します。補正を待っている間も�
 - 巻順の並び替えと次巻への移動
 - 読書位置の保存
 - 全画面表示と透過進捗オーバーレイ
+- `P`の読書設定から選べる4種類のページ送り効果
+- 本棚から開く、クリーンな原画だけの画質比較デモ
 - Real-CUGANの自動先読み補正
 - 読書速度に応じた適応先読み
 - 非同期画像デコードと原画フォールバックによる即時ページ送り
@@ -341,7 +348,7 @@ Windows previewでは、本棚を「未読・読書中・読了」で絞り込�
 復元の仕様と各OSの確認項目は
 [開発引き継ぎ](docs/development/reading-records-handover.md)を参照してください。
 キー処理・ボタンのキー表示・ヘルプの定義も共通モジュールへ整理します。
-キー割当の編集UIは今回含めません。これらは上記のmacOS b0.5とWindows b0.7へ収録済みです。
+キー割当の編集UIは今回含めません。これらは上記のmacOS b0.6とWindows b0.7へ収録済みです。
 Linux b0.4の配布物にはまだ含みません。
 
 ## ソースコードから起動する
@@ -350,7 +357,7 @@ Linux b0.4の配布物にはまだ含みません。
 
 ### 現在のsourceとmacOSベータの状態
 
-以下はmacOS Beta 0.7.1b0.5とWindows Preview 0.7.1b0.7に含まれます。
+以下はmacOS Beta 0.7.1b0.6とWindows Preview 0.7.1b0.7に含まれます。
 Linuxの配布物は従来版のままです。Linux実機確認と次の公開手順は
 [Linux引継ぎ書](docs/development/linux-handover.ja.md)を参照してください。
 
