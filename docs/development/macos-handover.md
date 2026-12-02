@@ -7,7 +7,35 @@ the Windows work merged through PR #27. The receiving Mac must continue from
 the current `origin/main`; it must not restore an older macOS checkout over the
 shared files.
 
-## Current published checkpoint (2026-10-25)
+## Current Mac release checkpoint (2026-12-02)
+
+macOS Beta `0.7.1b0.6` is the accepted Apple Silicon Mac release. The exact
+app source used for acceptance is `4ac7a0b`; the public tag is
+`macos-beta-0.7.1b0.6`, created from `main` at release time.
+
+The reader now offers slide, paper-curl, fade and instant page turns from
+Reading Settings (`P`). The bookshelf's Image Quality Demo opens three clean
+bundled originals without adding a book to the user's library. `O` switches
+Original / Enhanced through separate display-cache keys while preserving page
+index and viewport; visible correction/display work is prioritized to avoid an
+empty cold frame. Comic EPUB, continuous web-style scrolling and iOS/iPadOS are
+not included. Windows Preview b0.7 and Linux Preview b0.4 links remain
+unchanged; they require their own target-platform builds and acceptance.
+
+The shared suite recorded **453 passed, 8 skipped and 12 subtests passed**. The
+production bundle passed identity, ad-hoc signature verification, extracted
+startup and installed `--smoke-test`; the clean empty-shelf demo check covered
+Real-CUGAN output difference, effective display-cache reuse, O switching,
+pages 02/03, and return/reopen. The user accepted the Mac release. The clean
+gallery uses the bundled quality-lab images in an isolated bookshelf; see the
+[release notes](../releases/macos-beta-0.7.1b0.6.md).
+
+The public macOS CI run was cancelled before checkout because its macOS 14
+runner is unsupported. This is not a test failure; the target Mac validation
+above is the evidence for this release on the target Mac. The package is ad-hoc signed and
+non-notarized.
+
+## Previous published checkpoint (2026-10-25)
 
 [macOS Beta 0.7.1b0.5](../releases/macos-beta-0.7.1b0.5.md) ships the accepted
 `main` build at `b062dda`: reading status and bulk actions, same-library record
@@ -173,6 +201,20 @@ on `core/<topic>`.
 
 Do not move Windows work into the macOS adapter or add OS conditionals to the
 shared reader when a platform boundary already exists.
+
+## Deployment cleanup
+
+For both a local production install and a GitHub release, keep the installed
+`dist/MangaCrisp.app` and the release assets needed for rollback. Remove
+temporary build output and superseded test bundles, then launch the installed
+app and record the result and reclaimed space. [Shared deployment checklist](cross-platform-workflow.md#deployment-cleanup)
+
+On December 2, 2026, the local production install at `4ac7a0b` included page
+turn effects and the image quality demo. Removing old test bundles, distribution
+copies, the disposable build environment and temporary QA data increased free
+space by about 3.2 GB. The installed app passed signature verification and its
+startup smoke test after cleanup. Mac human acceptance and release approval are
+complete for b0.6; the tag and asset publication step is handled from `main`.
 
 ## Remaining release boundaries
 

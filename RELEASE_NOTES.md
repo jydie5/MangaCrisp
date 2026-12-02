@@ -1,3 +1,18 @@
+# macOS Beta 0.7.1b0.6 — page turns and image-quality demo (2026-12-02)
+
+The accepted Apple Silicon Mac release is anchored at source `4ac7a0b`. It adds
+four selectable page-turn effects, a clean built-in Image Quality Demo, and
+visible-first correction/cache handling while retaining the bookshelf, reading
+records, bookmarks, zoom/pan and page overview. It is ad-hoc signed and not
+notarized; Windows/Linux packages remain unchanged. [Full Mac release notes](docs/releases/macos-beta-0.7.1b0.6.md)
+
+## 日本語
+
+受入済みApple Silicon Mac版のソース来歴は`4ac7a0b`です。4種類のページ送り効果、本棚から開く
+クリーンな画質比較デモ、表示中のページを優先する補正・cacheを追加し、本棚、読書記録、しおり、
+ズーム／パン、ページ一覧は継続して収録します。ad-hoc署名のみでnotarizationは未実施、Windows／Linux配布物は変更しません。
+[Macリリース詳細](docs/releases/macos-beta-0.7.1b0.6.md)
+
 # macOS Beta 0.7.1b0.5 — reading records and bookmark notes (2026-10-25)
 
 Apple Silicon now ships reading-status filters/bulk actions, same-library JSON
