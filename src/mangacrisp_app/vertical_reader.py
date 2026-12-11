@@ -32,6 +32,8 @@ class VerticalReader(QAbstractScrollArea):
 
     def scrollContentsBy(self, dx, dy):
         if not self._busy:
+            if dy and self.reader.page_layout_mode == "vertical" and not self.reader.is_closing:
+                self.reader.notify_page_changed()
             # Scrolling within the same set of pages only moves widgets. In
             # particular, never stat, decode or queue corrections per pixel.
             view = self.viewport()
@@ -49,9 +51,15 @@ class VerticalReader(QAbstractScrollArea):
         super().resizeEvent(event)
         self._timer.start(0)
 
-    def jump(self, index):
-        self._jump = index
+    def reading_fraction(self):
+        top, bottom = self.geometry_model.bounds(self.reader.index)
+        return max(0.0, min((bottom - top - 1) / (bottom - top),
+                            (self.verticalScrollBar().value() - top) / (bottom - top)))
+
+    def jump(self, index, fraction=0.0):
+        self._jump = (index, fraction)
         self.refresh()
+        self.reader.notify_page_changed()
 
     def _update_end(self):
         at_end = self.verticalScrollBar().value() + self.viewport().height() >= self.geometry_model.height
@@ -141,7 +149,9 @@ class VerticalReader(QAbstractScrollArea):
         bar, horizontal = self.verticalScrollBar(), self.horizontalScrollBar()
         old = bar.value()
         if self._jump is not None:
-            old = model.bounds(self._jump)[0]
+            index, fraction = self._jump
+            top, bottom = model.bounds(index)
+            old = top + fraction * (bottom - top)
             anchor_y = 0
             self._jump = None
         anchor = model.anchor(old + anchor_y)

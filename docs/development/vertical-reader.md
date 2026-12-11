@@ -8,8 +8,8 @@ Without this flag the existing two layouts are unchanged.
   pointer's vertical position. Center click opens controls. Edge clicks and
   arrow shortcuts navigate physical pages in reading order, without animation.
 - Page jumps, bookmarks and original comparison use the same physical indices.
-  The top visible page is saved as single-page mode. In-page offsets and the
-  experimental layout are deliberately not persisted in the library or backups.
+  [Local resume](vertical-resume.md) restores the top visible page and fraction
+  in enabled builds. Backups and older builds use a single-page fallback.
 - Only visible images and immediate neighbors are requested for vertical
   display. Header reads and materialization can still block on slow sources.
   PDF and ZIP jump tests use synthetic 40-page sources, not a memory guarantee.
@@ -20,5 +20,5 @@ Without this flag the existing two layouts are unchanged.
 「縦読み」を選択します。ホイール、トラックパッド、ドラッグでスクロール、
 Ctrl／⌘＋ホイールで拡大縮小、中央クリックで操作パネルを表示します。
 左右端クリックと矢印は演出なしの物理ページ移動です。しおりや原画比較も利用できます。
-保存するのは上端に見えていたページ番号です。次回は単ページで開き、ページ内の位置は
-復元しません。低速ストレージ・高DPI・実GPU・長時間読書は実機評価が必要です。
+縦読み有効時はページ内の位置まで再開し、旧版やバックアップでは単ページで復元します。
+低速ストレージ・高DPI・実GPU・長時間読書は実機評価が必要です。
