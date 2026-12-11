@@ -5,9 +5,11 @@ import shutil
 import sqlite3
 import sys
 import threading
+import time
 from pathlib import Path
 
 from mangacrisp_app.archive_utils import is_image, natural_sort_key
+from mangacrisp_app.book_availability import Availability, AvailabilityScan
 from mangacrisp_app.branding import APP_NAME
 from mangacrisp_app.capture_window import CaptureWindow
 from mangacrisp_app.correction_cache import remove_enhancement_cache_for_sources
@@ -545,6 +547,17 @@ class BookshelfWindow(QMainWindow):
         self.register_done_count = 0
         self.register_running = False
         self._book_snapshot: list[BookSnapshot] = []
+        self._scan = AvailabilityScan()
+        self._open_scan = AvailabilityScan()
+        self._pending_open: tuple[Book, bool, float] | None = None
+        self._open_timer = QTimer(self)
+        self._open_timer.setInterval(20)
+        self._open_timer.timeout.connect(self._finish_open_check)
+        self._scan_timer = QTimer(self)
+        self._scan_timer.setInterval(100)
+        self._scan_timer.timeout.connect(self._apply_availability)
+        self._availability: dict[str, Availability] = {}
+        self._visible_items: dict[str, QListWidgetItem] = {}
         self._book_icon_cache: dict[str, QIcon | None] = {}
         self._book_icon_signatures: dict[str, tuple[str, int, int] | None] = {}
         self._discovery_selected_ids: set[str] = set()
@@ -626,6 +639,8 @@ class BookshelfWindow(QMainWindow):
         more_button.setToolTip(tr("その他の操作"))
         more_button.setPopupMode(QToolButton.InstantPopup)
         more_menu = QMenu(more_button)
+        self.recheck_action = more_menu.addAction(tr("本の保存場所を再確認"))
+        self.recheck_action.triggered.connect(self.reload_books)
         copy_diagnostics_action = QAction(tr("診断情報をコピー"), more_menu)
         copy_diagnostics_action.triggered.connect(self.copy_diagnostics)
         more_menu.addAction(copy_diagnostics_action)
@@ -800,6 +815,7 @@ class BookshelfWindow(QMainWindow):
         QTimer.singleShot(0, self.confirm_library_location_if_needed)
 
     def reload_books(self) -> None:
+        self._cancel_open()
         self._remember_visible_selection()
         books = self.library.books.list_books()
         book_ids = {book.id for book in books}
@@ -807,10 +823,48 @@ class BookshelfWindow(QMainWindow):
         if self._discovery_current_id not in book_ids:
             self._discovery_current_id = None
         self._book_snapshot = [(book, self.library.reading_states.get(book.id)) for book in books]
+        self._availability = {book.id: Availability.CHECKING for book in books}
+        self._scan_generation = self._scan.replace(books)
+        self._unchecked = set(self._availability)
+        if books:
+            self._scan_timer.start()
+        else:
+            self._scan_timer.stop()
         self._refresh_book_icon_cache(books)
         self.library_location_label.setText(library_location_label(self.library.paths))
         self._refresh_book_view()
         self.status_label.clear()
+
+    def _apply_availability(self) -> None:
+        generation, results = self._scan.take()
+        if generation != self._scan_generation:
+            return
+        for book_id, result in results.items():
+            if book_id in self._unchecked:
+                self._set_availability(book_id, result)
+
+    def _set_availability(self, book_id: str, result: Availability) -> None:
+        self._unchecked.discard(book_id)
+        if not self._unchecked:
+            self._scan_timer.stop()
+        self._availability[book_id] = result
+        item = self._visible_items.get(book_id)
+        if item is not None:
+            self._decorate_availability(item, result)
+
+    @staticmethod
+    def _decorate_availability(item: QListWidgetItem, result: Availability) -> None:
+        label, tooltip = item.data(Qt.UserRole + 1)
+        message = {
+            Availability.CHECKING: tr("確認中"),
+            Availability.MISSING: tr("保存先なし"),
+            Availability.INACCESSIBLE: tr("アクセス不可"),
+        }.get(result)
+        if message:
+            label = label.rsplit("\n", 1)[0] + "\n" + message
+            tooltip = f"{tooltip}\n{message}"
+        item.setText(label)
+        item.setToolTip(tooltip)
 
     def _refresh_book_icon_cache(self, books: list[Book]) -> None:
         book_ids = {book.id for book in books}
@@ -916,10 +970,13 @@ class BookshelfWindow(QMainWindow):
         self._updating_book_view = True
         signals_were_blocked = self.list_widget.blockSignals(True)
         try:
+            self._visible_items.clear()
             self.list_widget.clear()
             for book, state in entries:
-                item = QListWidgetItem(bookshelf_grid_label(book, state))
-                item.setToolTip(bookshelf_label(book, state))
+                item = QListWidgetItem()
+                item.setData(Qt.UserRole + 1, (bookshelf_grid_label(book, state), bookshelf_label(book, state)))
+                self._visible_items[book.id] = item
+                self._decorate_availability(item, self._availability[book.id])
                 item.setTextAlignment(Qt.AlignHCenter | Qt.AlignTop)
                 item.setSizeHint(QSize(190, 292))
                 icon = self._book_icon_cache.get(book.id)
@@ -1497,6 +1554,7 @@ class BookshelfWindow(QMainWindow):
 
     def open_quality_demo(self) -> None:
         """Open the bundled quality gallery without creating a library book."""
+        self._cancel_open()
         try:
             pages = quality_demo_pages()
         except OSError as exc:
@@ -1533,11 +1591,44 @@ class BookshelfWindow(QMainWindow):
         self._show_reader(window, tr("画質比較デモ"))
 
     def open_book(self, book_id: str, fullscreen: bool = False) -> None:
+        self._cancel_open()
         book = self.library.books.get(book_id)
         if book is None:
             self.status_label.setText(tr("本が見つかりません。"))
             return
+        self._pending_open = (book, fullscreen, time.monotonic() + 10)
+        self._open_scan.replace([book])
+        self.status_label.setText(tr("確認中"))
+        self._open_timer.start()
+
+    def _cancel_open(self) -> None:
+        self._open_timer.stop()
+        self._pending_open = None
+        self._open_scan.replace([])
+
+    def _finish_open_check(self) -> None:
+        if self._pending_open is None:
+            return
+        book, fullscreen, deadline = self._pending_open
+        _, results = self._open_scan.take()
+        result = results.get(book.id)
+        if result is None and time.monotonic() < deadline:
+            return
+        self._cancel_open()
+        self.status_label.clear()
+        if self.library.books.get(book.id) != book:
+            self.reload_books()
+            return
         source = Path(book.local_path)
+        if result is None:
+            result = Availability.INACCESSIBLE
+        self._set_availability(book.id, result)
+        if result != Availability.AVAILABLE:
+            self.status_label.setText(
+                tr("保存先が見つかりません: {source}", source=source)
+                if result == Availability.MISSING else tr("保存先にアクセスできません: {source}", source=source)
+            )
+            return
         try:
             pages, cleanup_dir = open_pages_for_viewer(source)
         except Exception as exc:
@@ -1643,6 +1734,9 @@ class BookshelfWindow(QMainWindow):
     def closeEvent(self, event) -> None:
         if self.active_reader is not None:
             self.close_active_reader(return_to_bookshelf=False)
+        self._cancel_open()
+        self._scan_timer.stop()
+        self._scan_generation = self._scan.replace([])
         self.library.close()
         super().closeEvent(event)
 
