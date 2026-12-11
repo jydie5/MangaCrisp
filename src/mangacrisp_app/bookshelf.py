@@ -1717,6 +1717,11 @@ class BookshelfWindow(QMainWindow):
             initial_quality_preset=initial_quality_preset,
         )
         self._show_reader(window, book.title, fullscreen=fullscreen)
+        if state and state.spread_mode == "single" and window.vertical_reader is not None:
+            fraction = self.library.reading_states.vertical_fraction(book.id)
+            if fraction is not None and 0 <= state.page_index < len(pages):
+                window.select_page_layout("vertical")
+                window.vertical_reader.jump(state.page_index, fraction)
 
     def open_next_book_from_window(self, current_book_id: str, window: SpreadWindow) -> None:
         next_book = next_book_after_reading(current_book_id, self.library.books.list_books())
@@ -1751,7 +1756,8 @@ class BookshelfWindow(QMainWindow):
             self.activateWindow()
 
     def save_reading_state(self, book_id: str, window: SpreadWindow) -> None:
-        self.library.reading_states.save(reading_state_from_window(book_id, window))
+        fraction = window.vertical_reader.reading_fraction() if window.page_layout_mode == "vertical" else None
+        self.library.reading_states.save(reading_state_from_window(book_id, window), vertical_fraction=fraction)
         self.library.books.record_reading_progress(book_id)
 
     def add_bookmark(self, book_id: str, page_index: int) -> bool:

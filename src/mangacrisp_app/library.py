@@ -708,7 +708,39 @@ class ReadingStateService:
     def __init__(self, db: LibraryDatabase) -> None:
         self.db = db
 
-    def save(self, state: ReadingState) -> ReadingState:
+    def vertical_fraction(self, book_id: str) -> float | None:
+        connection = self.db.connection
+        if not connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='vertical_resume'"
+        ).fetchone():
+            return None
+        row = connection.execute("SELECT fraction FROM vertical_resume WHERE book_id=?", (book_id,)).fetchone()
+        return row[0] if row and isinstance(row[0], (float, int)) and 0 <= row[0] < 1 else None
+
+    def save(self, state: ReadingState, *, vertical_fraction: float | None = None) -> ReadingState:
+        if vertical_fraction is not None and (state.spread_mode != "single" or not 0 <= vertical_fraction < 1):
+            raise ValueError("Vertical resume requires a single-page fallback and a fraction in [0, 1)")
+        with self.db.connection as connection:
+            updated = self._write_state(state)
+            if vertical_fraction is not None:
+                # No executescript here: it would commit the page before the offset.
+                connection.execute("""
+                    CREATE TABLE IF NOT EXISTS vertical_resume (
+                        book_id TEXT PRIMARY KEY REFERENCES reading_state(book_id) ON DELETE CASCADE,
+                        fraction REAL NOT NULL CHECK (fraction >= 0 AND fraction < 1)
+                    )
+                """)
+                connection.execute("""
+                    CREATE TRIGGER IF NOT EXISTS invalidate_vertical_resume AFTER UPDATE ON reading_state
+                    BEGIN DELETE FROM vertical_resume WHERE book_id = OLD.book_id; END
+                """)
+                connection.execute(
+                    "INSERT OR REPLACE INTO vertical_resume(book_id, fraction) VALUES (?, ?)",
+                    (state.book_id, vertical_fraction),
+                )
+        return updated
+
+    def _write_state(self, state: ReadingState) -> ReadingState:
         updated = replace(state, updated_at=utc_now_iso())
         self.db.connection.execute(
             """
@@ -742,7 +774,6 @@ class ReadingStateService:
                 updated.updated_at,
             ),
         )
-        self.db.connection.commit()
         return updated
 
     def get(self, book_id: str) -> ReadingState | None:
