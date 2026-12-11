@@ -1,5 +1,30 @@
 # Windows development handover
 
+## Windows Preview b0.9 (2026-12-12)
+
+[Release details](../releases/windows-preview-0.7.1b0.9.md) · PR #95.
+Windows local Qt offscreen suite with Vertical available, and again with
+`MANGACRISP_VERTICAL_READER=0`: 503 passed, 9 skipped and 12 subtests passed
+in each configuration. See the [ten-minute navigation workload](vertical-reader.md#synthetic-workload--合成画像の測定)
+for sampling limits. No manual acceptance has been performed for b0.9.
+
+### Deferred visual checks / 後日の確認
+
+1. Open a sample book, press P, choose Vertical. Drag, zoom with Ctrl + wheel,
+   compare with O and reopen midway down a page. Switch to Spread and Single.
+   縦読みで拡大縮小・原画比較・ページ途中の再開を確認し、見開き・単ページへ戻す。
+2. Open Reader shortcuts, assign J to comparison and Shift+R to settings,
+   check the help and badges, then restore defaults and save.
+   キー変更・競合・既定への復元を試す。日本語入力中の誤作動も確認する。
+3. Use disposable external image folders only. Move one, recheck locations,
+   cancel relinking once, then confirm the new path and check bookmarks.
+   テスト用フォルダーで保存先変更としおり保持、重複候補の表示を確認する。
+4. Check native high-DPI interactions, fullscreen, page turns and GPU demo.
+   実モニターの高DPI、全画面、ページ送り、GPU補正を確認する。
+
+Intel/AMD and separate clean-account evidence remain open. Mac and Linux
+downloads are unchanged; use the same checklist on native builds.
+
 ## Windows Preview b0.8 (2026-12-11)
 
 [Published ZIP and provenance](../releases/windows-preview-0.7.1b0.8.md):
