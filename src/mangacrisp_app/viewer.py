@@ -686,7 +686,7 @@ class SpreadWindow(QMainWindow):
         self.next_book_banner.setCursor(Qt.ArrowCursor)
         self.viewport = SpreadViewport(image_host)
         self.vertical_reader = None
-        if self.pages and os.environ.get("MANGACRISP_VERTICAL_READER") == "1":
+        if self.pages and os.environ.get("MANGACRISP_VERTICAL_READER", "1") == "1":
             from mangacrisp_app.vertical_reader import VerticalReader
             self.vertical_reader = VerticalReader(self)
             image_host_layout.addWidget(self.vertical_reader, 1)

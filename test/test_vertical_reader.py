@@ -137,7 +137,7 @@ def test_lazy_source_jump_skips_middle_pages(qapp, tmp_path, monkeypatch, suffix
 
 
 def test_flag_off_keeps_two_layouts(tmp_path, qapp, monkeypatch):
-    monkeypatch.delenv("MANGACRISP_VERTICAL_READER", raising=False)
+    monkeypatch.setenv("MANGACRISP_VERTICAL_READER", "0")
     page = tmp_path / "page.png"
     Image.new("RGB", (80, 80)).save(page)
     window = SpreadWindow([page], "normal", auto_prefetch=False, settings_path=tmp_path / "settings.json")

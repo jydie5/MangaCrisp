@@ -6,6 +6,8 @@ import sqlite3
 import sys
 import threading
 import time
+import unicodedata
+from collections.abc import Iterable
 from pathlib import Path
 
 from mangacrisp_app.archive_utils import is_image, natural_sort_key
@@ -47,6 +49,17 @@ from mangacrisp_app.viewer import (
     show_help_dialog,
 )
 
+
+def duplicate_candidates(books: Iterable[Book]) -> list[list[Book]]:
+    """Group shelf metadata only; never open files or infer content equality."""
+    groups: dict[tuple[str, int], list[Book]] = {}
+    for book in books:
+        title = " ".join(unicodedata.normalize("NFKC", book.title).casefold().split())
+        if title and book.page_count and book.page_count > 0:
+            groups.setdefault((title, book.page_count), []).append(book)
+    return [group for group in groups.values() if len(group) > 1]
+
+
 if PYSIDE_IMPORT_ERROR is None:
     from PySide6.QtCore import (
         QEvent,
@@ -61,6 +74,9 @@ if PYSIDE_IMPORT_ERROR is None:
     from PySide6.QtWidgets import (
         QApplication,
         QComboBox,
+        QDialog,
+        QDialogButtonBox,
+        QPlainTextEdit,
         QFileDialog,
         QHBoxLayout,
         QLabel,
@@ -642,6 +658,8 @@ class BookshelfWindow(QMainWindow):
         more_menu = QMenu(more_button)
         self.recheck_action = more_menu.addAction(tr("本の保存場所を再確認"))
         self.recheck_action.triggered.connect(self.reload_books)
+        self.duplicates_action = more_menu.addAction(tr("重複候補"))
+        self.duplicates_action.triggered.connect(self.show_duplicate_candidates)
         copy_diagnostics_action = QAction(tr("診断情報をコピー"), more_menu)
         copy_diagnostics_action.triggered.connect(self.copy_diagnostics)
         more_menu.addAction(copy_diagnostics_action)
@@ -814,6 +832,29 @@ class BookshelfWindow(QMainWindow):
         self.setCentralWidget(self.stack)
         self.reload_books()
         QTimer.singleShot(0, self.confirm_library_location_if_needed)
+
+    def show_duplicate_candidates(self) -> None:
+        groups = duplicate_candidates(book for book, _ in self._book_snapshot)
+        dialog = QDialog(self)
+        dialog.setWindowTitle(tr("重複候補"))
+        layout = QVBoxLayout(dialog)
+        hint = QLabel(tr("タイトルとページ数が一致する本です。内容の照合や削除は行いません。"))
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+        report = QPlainTextEdit()
+        report.setReadOnly(True)
+        report.setAccessibleName(dialog.windowTitle())
+        report.setPlainText("\n\n".join(
+            "\n".join(f"{book.title} ({book.page_count})\n    {book.local_path}" for book in group)
+            for group in groups
+        ) or tr("重複候補はありません。"))
+        layout.addWidget(report)
+        buttons = QDialogButtonBox(QDialogButtonBox.Close)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        dialog.resize(640, 400)
+        dialog.exec()
+        dialog.deleteLater()
 
     def reload_books(self) -> None:
         self._cancel_open()

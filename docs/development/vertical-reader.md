@@ -1,8 +1,7 @@
 # Vertical reading experiment / 縦読み試験版
 
-Not in the b0.8 download. Start the development build with
-`MANGACRISP_VERTICAL_READER=1`, then choose Reading Settings → Vertical.
-Without this flag the existing two layouts are unchanged.
+Choose Reading Settings → Vertical in the new preview. Spread remains the default.
+Set `MANGACRISP_VERTICAL_READER=0` before launch to hide the experiment.
 
 - Wheel, trackpad or drag to scroll. Ctrl/Command + wheel zooms around the
   pointer's vertical position. Center click opens controls. Edge clicks and
@@ -16,7 +15,7 @@ Without this flag the existing two layouts are unchanged.
   Before release measure sustained scrolling, GPU corrections and fractional
   DPI on Windows, macOS and Linux. No stable-release approval is implied.
 
-開発版のみ。環境変数 `MANGACRISP_VERTICAL_READER=1` で起動後、読書設定から
+既定は見開きのままです。環境変数 `MANGACRISP_VERTICAL_READER=0` で非表示にできます。読書設定から
 「縦読み」を選択します。ホイール、トラックパッド、ドラッグでスクロール、
 Ctrl／⌘＋ホイールで拡大縮小、中央クリックで操作パネルを表示します。
 左右端クリックと矢印は演出なしの物理ページ移動です。しおりや原画比較も利用できます。

@@ -65,7 +65,7 @@ class ReaderControlsTests(ViewerWindowTestCase):
             self.assertIn(name, self.window.preset_buttons)
             self.assertIsInstance(self.window.preset_buttons[name], ChoiceButton)
         expected_layouts = {"spread", "single"}
-        if os.environ.get("MANGACRISP_VERTICAL_READER") == "1":
+        if os.environ.get("MANGACRISP_VERTICAL_READER", "1") == "1":
             expected_layouts.add("vertical")
         self.assertEqual(set(self.window.layout_buttons), expected_layouts)
         self.assertTrue(
