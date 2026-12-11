@@ -1,3 +1,10 @@
+# Windows Preview 0.7.1b0.9 — Vertical reading / 縦読み (2026-12-12)
+
+Continuous scrolling with local resume, 13 configurable reader commands and
+read-only duplicate suggestions. Missing external images and folders can be relinked.
+縦読みとページ内再開、13操作のキー編集、重複候補の表示、外部画像・画像フォルダーの保存先変更に対応しました。
+[Release notes / 検証範囲](docs/releases/windows-preview-0.7.1b0.9.md)
+
 # Windows Preview 0.7.1b0.8 — Page turns / ページ送り (2026-12-11)
 
 Four page-turn effects via P and a three-page Image Quality Demo on the bookshelf.

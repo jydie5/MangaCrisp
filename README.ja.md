@@ -72,15 +72,18 @@ MangaCrispは個人で開発している、MIT Licenseの無料ソフトウェ�
 
 ### Windows開発プレビュー
 
-**[Windows 10/11 x64 Preview 0.7.1b0.8をダウンロード](https://github.com/jydie5/MangaCrisp/releases/download/windows-preview-0.7.1b0.8/MangaCrisp-0.7.1b0-windows-x64-portable-preview.zip)**
+**[Windows 10/11 x64 Preview 0.7.1b0.9をダウンロード](https://github.com/jydie5/MangaCrisp/releases/download/windows-preview-0.7.1b0.9/MangaCrisp-0.7.1b0-windows-x64-portable-preview.zip)**
 
-本棚の「画質比較デモ」と、`P`で選べる横スライド・紙めくり・フェード・即時切替を追加しました。
-配布監査と展開後の起動確認は合格。滑らかさと高DPI操作の目視確認は未完了です。
+- 読書設定（初期キー `P`）→ [縦読み](docs/development/vertical-reader.md)。ホイールまたはドラッグで移動し、同じ本を開き直すとページ内の位置から再開できます。
+- 同じ設定の[読書ショートカット](docs/development/reader-shortcuts.md)で13操作を変更できます。キーが分からなくなったら画面中央 → 設定から既定に戻して保存します。
+- 本棚の「…」から保存場所を再確認し、重複候補を一覧できます。保存先のない外部画像・画像フォルダーは右クリックで選び直せます。自動削除はしません。
+
+配布版の自動検証を実施。実機での目視確認はまだです。
 
 未署名のポータブルZIPで、Python、uv、CUDA、インストーラーは不要です。
 固定したZig版Real-CUGANと7-Zipを同梱します。Intel/AMD実GPUのエンジン一致証跡と
 別クリーンアカウントの検証は正式版までの残項目です。
-[リリースノート](docs/releases/windows-preview-0.7.1b0.8.md)と
+[リリースノート](docs/releases/windows-preview-0.7.1b0.9.md)と
 [Windows導入手順](INSTALL.windows.ja.md)を参照してください。
 
 ### Linux（Ubuntu）プレビュー
@@ -327,7 +330,7 @@ PDF描画キャッシュとAI補正キャッシュは破棄可能です。それ
 - RAR形式によってはmacOS側の展開機能との相性で開けない場合があります。
 - 自動アップデートは未実装です。新しいZIPをReleasesから取得してください。
 
-## 読書記録（Windows Preview 0.7.1b0.8）
+## 読書記録（Windows Preview 0.7.1b0.9）
 
 Windows previewでは、本棚を「未読・読書中・読了」で絞り込めます。
 選択した本をまとめて「読了にする」「未読に戻す」操作も利用できます。
@@ -346,7 +349,7 @@ Windows previewでは、本棚を「未読・読書中・読了」で絞り込�
 復元の仕様と各OSの確認項目は
 [開発引き継ぎ](docs/development/reading-records-handover.md)を参照してください。
 キー処理・ボタンのキー表示・ヘルプの定義も共通モジュールへ整理します。
-キー割当の編集UIは今回含めません。これらは上記のmacOS b0.6とWindows b0.8へ収録済みです。
+Windows b0.9ではキー割当の編集にも対応しました。読書記録は上記のmacOS b0.6とWindows b0.9へ収録済みです。
 Linux b0.4の配布物にはまだ含みません。
 
 ## ソースコードから起動する
@@ -355,7 +358,7 @@ Linux b0.4の配布物にはまだ含みません。
 
 ### 現在のsourceとmacOSベータの状態
 
-以下はmacOS Beta 0.7.1b0.6とWindows Preview 0.7.1b0.8に含まれます。
+以下はmacOS Beta 0.7.1b0.6とWindows Preview 0.7.1b0.9に含まれます。
 Linuxの配布物は従来版のままです。Linux実機確認と次の公開手順は
 [Linux引継ぎ書](docs/development/linux-handover.ja.md)を参照してください。
 

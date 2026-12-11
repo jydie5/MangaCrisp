@@ -2,7 +2,17 @@
 
 この文書は、公開後の機能追加と修正をユーザー価値単位で管理します。実装中の詳細はGitHub IssueとDraft Pull Requestで追跡します。
 
-## F17 B — 開発中 / In development (not in b0.8)
+## 2026-12-12 Windows Preview b0.9
+
+[配布記録 / Release notes](docs/releases/windows-preview-0.7.1b0.9.md)
+
+- F19: [縦読み / Vertical reading](docs/development/vertical-reader.md)と[ページ内再開 / Local resume](docs/development/vertical-resume.md)。既定は見開き。Spread remains the default.
+- F20: [読書ショートカット / Reader shortcuts](docs/development/reader-shortcuts.md)。13操作を変更・初期化。Edit or reset 13 commands.
+- F17 C: 本棚の「…」→「重複候補」。正規化したタイトルと既知のページ数で一覧化。内容の同一性は未確認。**… → Possible duplicates** matches normalized titles and known page counts only. No merge or deletion.
+- F23: 7zの不正パス、外部展開の起動失敗・異常終了・容量超過の回帰テスト。Added negative archive tests; cancellation coverage remains open.
+- F24: 合成画像による[縦読み測定](scripts/benchmark_vertical.py)。Synthetic workload only; GPU, power, low-memory and real-device checks remain open.
+
+### F17 B — 保存先の選び直し / Relink source
 
 本棚で「保存先なし」と表示された外部の単画像または画像フォルダーを1冊だけ選び、
 右クリック →「保存先を選び直す…」。旧・新パスとページ数を確認して承認します。
@@ -14,7 +24,7 @@ Review both paths and the page count. Cancel is the default. Page numbers are
 preserved, not verified against the original content. Managed copies, PDFs and
 archives are excluded. Checking a large folder may take time.
 
-## F17 A — 開発中 / In development (not in b0.8)
+### F17 A — 保存場所の確認 / Check book locations
 
 本棚で保存先を確認中・見つからない・アクセス不可の表示を追加。利用可能なら通常の進捗を表示します。
 外付けドライブをつなぎ直したら「…」→「本の保存場所を再確認」。検索や並べ替えでは再検査しません。

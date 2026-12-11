@@ -79,16 +79,18 @@ All versions and the SHA-256 checksum are available on the
 
 ### Windows development preview
 
-**[Download Windows 10/11 x64 Preview 0.7.1b0.8](https://github.com/jydie5/MangaCrisp/releases/download/windows-preview-0.7.1b0.8/MangaCrisp-0.7.1b0-windows-x64-portable-preview.zip)**
+**[Download Windows 10/11 x64 Preview 0.7.1b0.9](https://github.com/jydie5/MangaCrisp/releases/download/windows-preview-0.7.1b0.9/MangaCrisp-0.7.1b0-windows-x64-portable-preview.zip)**
 
-Try the three-page **Image Quality Demo** from the bookshelf. Press `P` for slide,
-paper curl, fade or instant turns. The package passed audit and extracted startup;
-visual checks for smoothness and high-DPI input are pending.
+- Open Reading Settings (default `P`) → [Vertical](docs/development/vertical-reader.md). Scroll or drag; reopen a book to resume within the page.
+- Edit 13 [Reader shortcuts](docs/development/reader-shortcuts.md) in the same panel. To recover, click the page center → Settings, restore defaults and save.
+- Use **…** on the shelf to recheck locations or list possible duplicates. Right-click a missing external image or image folder to relink it. No automatic deletion.
+
+Automated preview verification only; visual acceptance is pending.
 
 Python, uv, CUDA, and an installer are not required. The unsigned package bundles
 the pinned Zig-built Real-CUGAN engine and 7-Zip. Intel/AMD engine-matched Vulkan
 and separate clean-account evidence remain stable-release requirements.
-See [release notes](docs/releases/windows-preview-0.7.1b0.8.md) and
+See [release notes](docs/releases/windows-preview-0.7.1b0.9.md) and
 [Windows installation](INSTALL.windows.md).
 
 ### Linux (Ubuntu) preview
@@ -370,7 +372,7 @@ reading positions are preserved.
   backend.
 - Updates are manual; download a newer build from Releases.
 
-## Reading records (Windows Preview 0.7.1b0.8)
+## Reading records (Windows Preview 0.7.1b0.9)
 
 The Windows preview adds **Unread / Reading / Completed** filters and bulk
 **Mark completed / Mark unread** actions. Completion is manual and survives a
@@ -391,15 +393,15 @@ existing bookmark labels/notes and adds missing bookmarked pages only.
 See the [development handover](docs/development/reading-records-handover.md)
 for restore behavior and native acceptance checks. The reader's built-in action
 registry also brings key dispatch, control badges and help into a common module;
-user-defined shortcut editing is not included yet. These reading-record changes
-ship in the macOS b0.6 and Windows b0.8 downloads above; Linux b0.4 still predates them.
+Windows b0.9 also supports custom key assignments. These reading-record changes
+ship in the macOS b0.6 and Windows b0.9 downloads above; Linux b0.4 still predates them.
 
 ## Build from source
 
 ### Current source and platform release status
 
 The following features are in macOS Beta 0.7.1b0.6 and Windows Preview
-0.7.1b0.8. The Linux download above is unchanged; its native verification and
+0.7.1b0.9. The Linux download above is unchanged; its native verification and
 next release are tracked in the [Linux handover](docs/development/linux-handover.md).
 
 - **F03 — Bookshelf discovery:** Search titles and sort by natural title,
