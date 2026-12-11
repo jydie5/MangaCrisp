@@ -704,6 +704,7 @@ class SpreadWindow(QMainWindow):
         self.build_reading_overlay(image_host)
         root_layout.addWidget(image_host, 1)
         self.controls_panel = self.build_controls()
+        self.refresh_shortcut_hints()
         root_layout.addWidget(self.controls_panel, 0)
         self.setCentralWidget(root)
         QApplication.instance().installEventFilter(self)
@@ -744,8 +745,8 @@ class SpreadWindow(QMainWindow):
         title = QLabel(tr("読書設定"), controls)
         title.setStyleSheet("font-weight: bold; font-size: 18px;")
         header.addWidget(title, 1)
-        help_button = QPushButton("×  P", controls)
-        help_button.setFixedWidth(62)
+        help_button = self.close_settings_button = QPushButton(controls)
+        help_button.setMinimumWidth(62)
         help_button.setToolTip(tr("読書設定を閉じる"))
         help_button.clicked.connect(self.toggle_controls)
         header.addWidget(help_button)
@@ -1023,12 +1024,27 @@ class SpreadWindow(QMainWindow):
             self.statusBar().showMessage(tr("ページ送り設定を保存できませんでした。"), 3000)
         self.cancel_page_turn()
 
+    def refresh_shortcut_hints(self) -> None:
+        def key(action):
+            return action_keycap(action, self.reading_direction, self.shortcut_overrides)
+
+        self.close_settings_button.setText(f"×  {key('settings')}")
+        for action in ("fit", "width", "actual"):
+            row = self.zoom_mode_combo.findData(action)
+            self.zoom_mode_combo.setItemText(row, f"{tr(action_label(action))}  {key(action)}")
+        for action, button in (("zoom_in", self.zoom_in_button), ("zoom_out", self.zoom_out_button)):
+            button.setToolTip(f"{tr(action_label(action))} ({key(action)})")
+        hint = self.findChild(QLabel, "qualityDemoHint")
+        if hint is not None:
+            hint.setText(tr("画質比較デモ: ←/→でページ送り、{key}で原画比較。", key=key("original")))
+
     def edit_shortcuts(self) -> None:
         from mangacrisp_app.shortcut_editor import ShortcutEditor
 
         editor = ShortcutEditor(self, self.settings_path, self.reading_direction, self.shortcut_overrides)
         if editor.exec():
             self.shortcut_overrides = editor.overrides
+            self.refresh_shortcut_hints()
             for action, buttons in self.reader_action_buttons.items():
                 shortcut = action_keycap(action, self.reading_direction, self.shortcut_overrides)
                 for button in buttons:
