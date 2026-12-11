@@ -21,7 +21,10 @@ RAR/CBRのフォールバック展開には、SHA-256を固定・検証した7-Z
 
 ## Development Previewをダウンロード
 
-[MangaCrisp 0.7.1b0.5 Windows x64ポータブルpreview](https://github.com/jydie5/MangaCrisp/releases/download/windows-preview-0.7.1b0.5/MangaCrisp-0.7.1b0-windows-x64-portable-preview.zip)
+[最新のWindows x64ポータブル版を公式READMEからダウンロード](https://github.com/jydie5/MangaCrisp/blob/main/README.ja.md#windows開発プレビュー)
+
+他のOS向けの最新版ではなく、Windowsのリンクを選んでください。ZIP名が同じでも
+ビルドが異なる場合があります。同じタグのSHA-256と照合してください。
 
 1. ZIPをダウンロードします。
 2. `MangaCrisp`フォルダ全体を展開します。

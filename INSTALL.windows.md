@@ -21,7 +21,10 @@ capture/undo shortcuts and the Single Page reader layout.
 
 ## Download the Development Preview
 
-[Download MangaCrisp 0.7.1b0.5 Windows x64 portable preview](https://github.com/jydie5/MangaCrisp/releases/download/windows-preview-0.7.1b0.5/MangaCrisp-0.7.1b0-windows-x64-portable-preview.zip)
+[Current Windows x64 portable preview — download from the official README](https://github.com/jydie5/MangaCrisp/blob/main/README.md#windows-development-preview)
+
+Use the Windows link, not the newest release for a different OS. The ZIP name
+can stay the same across builds; compare its SHA-256 with the same tag's checksum.
 
 1. Download the ZIP.
 2. Extract the complete `MangaCrisp` folder.
