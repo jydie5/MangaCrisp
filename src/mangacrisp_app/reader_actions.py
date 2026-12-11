@@ -81,10 +81,10 @@ def binding_label(binding: ReaderBinding) -> str:
     return "Shift+" + name if "shift" in binding.modifiers else name
 
 
-def _display_keys(reading_direction: str) -> dict[str, list[str]]:
+def _display_keys(reading_direction: str, overrides=None) -> dict[str, list[str]]:
     """Use dispatch order; omit redundant Shift variants and the '=' alias of '+'."""
     labels: dict[str, list[str]] = {}
-    for binding in reader_bindings(reading_direction):
+    for binding in effective_bindings(reading_direction, overrides):
         keys = labels.setdefault(binding.action_id, [])
         name = binding_label(binding)
         if "shift" in binding.modifiers and name.removeprefix("Shift+") in keys:
@@ -95,8 +95,8 @@ def _display_keys(reading_direction: str) -> dict[str, list[str]]:
     return labels
 
 
-def action_keycap(action_id: str, reading_direction: str) -> str:
-    return _display_keys(reading_direction)[action_id][0]
+def action_keycap(action_id: str, reading_direction: str, overrides=None) -> str:
+    return _display_keys(reading_direction, overrides)[action_id][0]
 
 
 def reader_bindings(reading_direction: str) -> tuple[ReaderBinding, ...]:
@@ -147,13 +147,47 @@ def reader_bindings(reading_direction: str) -> tuple[ReaderBinding, ...]:
     return tuple(bindings)
 
 
+EDITABLE_ACTIONS = (
+    "settings", "original", "fullscreen", "layout", "help", "bookmark",
+    "bookmarks", "pages", "zoom_in", "zoom_out", "fit", "width", "actual",
+)
+
+
+class BindingConflict(ValueError):
+    def __init__(self, first: str, second: str, key: str):
+        self.first, self.second, self.key = first, second, key
+        super().__init__(f"{first} / {second}: {key}")
+
+
+def effective_bindings(direction: str, overrides: dict[str, str] | None = None) -> tuple[ReaderBinding, ...]:
+    defaults = reader_bindings(direction)
+    if not overrides:
+        return defaults
+    result = [item for item in defaults if item.action_id not in overrides]
+    for action, value in overrides.items():
+        if action not in EDITABLE_ACTIONS or not isinstance(value, str):
+            raise ValueError("invalid shortcut")
+        key = value.removeprefix("Shift+")
+        if len(key) != 1 or not "A" <= key <= "Z":
+            raise ValueError("expected A-Z or Shift+A-Z")
+        result.append(ReaderBinding(action, key.lower(), frozenset({"shift"}) if value != key else frozenset()))
+    seen = {}
+    for item in result:
+        chord = (item.key, item.modifiers)
+        if chord in seen:
+            raise BindingConflict(seen[chord], item.action_id, binding_label(item))
+        seen[chord] = item.action_id
+    return tuple(result)
+
+
 def resolve_action(
     key: str,
     modifiers: frozenset[str],
     reading_direction: str,
     available: frozenset[str],
+    overrides: dict[str, str] | None = None,
 ) -> str | None:
-    for binding in reader_bindings(reading_direction):
+    for binding in effective_bindings(reading_direction, overrides):
         if (
             binding.key == key
             and binding.modifiers == modifiers
@@ -173,8 +207,8 @@ def overlay_action_ids(available: frozenset[str], reading_direction: str) -> tup
     return tuple(ids)
 
 
-def help_entries(reading_direction: str, available: frozenset[str]) -> tuple[ReaderHelpEntry, ...]:
-    labels = _display_keys(reading_direction)
+def help_entries(reading_direction: str, available: frozenset[str], overrides=None) -> tuple[ReaderHelpEntry, ...]:
+    labels = _display_keys(reading_direction, overrides)
 
     def row(action: str, template: str) -> ReaderHelpEntry:
         return ReaderHelpEntry(action, template, " / ".join(labels[action]))
