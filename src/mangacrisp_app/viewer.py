@@ -209,7 +209,7 @@ def viewer_shortcuts_text(
 ) -> str:
     """Render the registry's help rows using the current application language."""
     return "\n".join(
-        tr(entry.template, keys=entry.keys) if entry.keys is not None else tr(entry.template)
+        tr(entry.template, keys=entry.keys) if entry.keys is not None else tr(entry.template, **(entry.values or {}))
         for entry in help_entries(reading_direction, available_actions)
     )
 

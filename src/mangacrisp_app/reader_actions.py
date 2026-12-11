@@ -29,6 +29,7 @@ class ReaderHelpEntry:
     action_id: str | None
     template: str
     keys: str | None = None
+    values: dict[str, str] | None = None
 
 
 READER_ACTIONS = {
@@ -68,29 +69,34 @@ def _direction_keys(reading_direction: str) -> tuple[str, str]:
     return ("left", "right") if reading_direction == "rtl" else ("right", "left")
 
 
+_KEY_NAMES = {
+    "left": "←", "right": "→", "up": "↑", "down": "↓", "escape": "Esc",
+    "space": "Space", "backspace": "Backspace", "question": "?",
+    "plus": "+", "minus": "−", "equal": "=",
+}
+
+
+def binding_label(binding: ReaderBinding) -> str:
+    name = _KEY_NAMES.get(binding.key, binding.key.upper())
+    return "Shift+" + name if "shift" in binding.modifiers else name
+
+
+def _display_keys(reading_direction: str) -> dict[str, list[str]]:
+    """Use dispatch order; omit redundant Shift variants and the '=' alias of '+'."""
+    labels: dict[str, list[str]] = {}
+    for binding in reader_bindings(reading_direction):
+        keys = labels.setdefault(binding.action_id, [])
+        name = binding_label(binding)
+        if "shift" in binding.modifiers and name.removeprefix("Shift+") in keys:
+            continue
+        if name == "=" and "+" in keys:
+            continue
+        keys.append(name)
+    return labels
+
+
 def action_keycap(action_id: str, reading_direction: str) -> str:
-    next_key, previous_key = _direction_keys(reading_direction)
-    keycaps = {
-        "next": "←" if next_key == "left" else "→",
-        "previous": "←" if previous_key == "left" else "→",
-        "forward_one": "Shift+←" if next_key == "left" else "Shift+→",
-        "back_one": "Shift+←" if previous_key == "left" else "Shift+→",
-        "settings": "P",
-        "original": "O",
-        "fullscreen": "F",
-        "layout": "V",
-        "help": "H",
-        "bookmark": "B",
-        "bookmarks": "Shift+B",
-        "pages": "T",
-        "zoom_in": "+",
-        "zoom_out": "−",
-        "fit": "0",
-        "width": "W",
-        "actual": "1",
-        "escape": "Esc",
-    }
-    return keycaps[action_id]
+    return _display_keys(reading_direction)[action_id][0]
 
 
 def reader_bindings(reading_direction: str) -> tuple[ReaderBinding, ...]:
@@ -168,29 +174,37 @@ def overlay_action_ids(available: frozenset[str], reading_direction: str) -> tup
 
 
 def help_entries(reading_direction: str, available: frozenset[str]) -> tuple[ReaderHelpEntry, ...]:
-    next_key, previous_key = _direction_keys(reading_direction)
-    next_arrow = "←" if next_key == "left" else "→"
-    previous_arrow = "←" if previous_key == "left" else "→"
+    labels = _display_keys(reading_direction)
+
+    def row(action: str, template: str) -> ReaderHelpEntry:
+        return ReaderHelpEntry(action, template, " / ".join(labels[action]))
+
     entries = [
-        ReaderHelpEntry("next", "{keys}: 次へ", f"{next_arrow} / ↓ / Space"),
-        ReaderHelpEntry("previous", "{keys}: 前へ", f"{previous_arrow} / ↑ / Backspace"),
-        ReaderHelpEntry("forward_one", "{keys}: 1ページ進める", f"Shift+{next_arrow} / Shift+↓ / E"),
-        ReaderHelpEntry("back_one", "{keys}: 1ページ戻す", f"Shift+{previous_arrow} / Shift+↑ / Q"),
-        ReaderHelpEntry("fullscreen", "F: 全画面表示/解除"),
-        ReaderHelpEntry("settings", "P: 右設定パネル表示/非表示"),
-        ReaderHelpEntry("layout", "V: 見開き/単ページを切り替え"),
-        ReaderHelpEntry("original", "O: 原画/補正版を切り替え"),
-        ReaderHelpEntry(None, "0: 全体に合わせる / W: 幅に合わせる / 1: 実寸"),
-        ReaderHelpEntry(None, "+ / -: 表示倍率を変更 / Ctrl/⌘+ホイール: 表示倍率を変更"),
-        ReaderHelpEntry("bookmark", "B: しおり追加"),
-        ReaderHelpEntry("bookmarks", "Shift+B: しおり一覧"),
-        ReaderHelpEntry("pages", "T: ページ一覧"),
+        row("next", "{keys}: 次へ"),
+        row("previous", "{keys}: 前へ"),
+        row("forward_one", "{keys}: 1ページ進める"),
+        row("back_one", "{keys}: 1ページ戻す"),
+        row("fullscreen", "{keys}: 全画面表示/解除"),
+        row("settings", "{keys}: 右設定パネル表示/非表示"),
+        row("layout", "{keys}: 見開き/単ページを切り替え"),
+        row("original", "{keys}: 原画/補正版を切り替え"),
+        ReaderHelpEntry(
+            None, "{fit}: 全体に合わせる / {width}: 幅に合わせる / {actual}: 実寸",
+            values={key: labels[key][0] for key in ("fit", "width", "actual")},
+        ),
+        ReaderHelpEntry(
+            None, "{keys}: 表示倍率を変更 / Ctrl/⌘+ホイール: 表示倍率を変更",
+            " / ".join((labels["zoom_in"][0], labels["zoom_out"][0].replace("−", "-"))),
+        ),
+        row("bookmark", "{keys}: しおり追加"),
+        row("bookmarks", "{keys}: しおり一覧"),
+        row("pages", "{keys}: ページ一覧"),
         ReaderHelpEntry(None, "画面左右クリック: 次へ/前へ（読書方向に連動）"),
         ReaderHelpEntry(None, "Shift+画面左右クリック: 1ページ進む/戻す"),
         ReaderHelpEntry(None, "画面中央クリック: 操作ペインを表示/非表示"),
         ReaderHelpEntry(None, "右クリック: 前へ"),
-        ReaderHelpEntry("escape", "Esc: 操作ペインを閉じる / 全画面解除 / 本棚へ戻る"),
-        ReaderHelpEntry("help", "H / ?: このヘルプを表示"),
+        row("escape", "{keys}: 操作ペインを閉じる / 全画面解除 / 本棚へ戻る"),
+        row("help", "{keys}: このヘルプを表示"),
     ]
     return tuple(entry for entry in entries if entry.action_id is None or is_action_available(entry.action_id, available))
 
