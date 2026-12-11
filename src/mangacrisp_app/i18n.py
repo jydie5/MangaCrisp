@@ -109,6 +109,8 @@ ENGLISH_TRANSLATIONS = {
     "{keys}: ページ一覧": "{keys}: page overview",
     "{keys}: 操作ペインを閉じる / 全画面解除 / 本棚へ戻る": "{keys}: close the controls panel / exit full screen / return to bookshelf",
     "{keys}: このヘルプを表示": "{keys}: show this help",
+    "縦読み": "Vertical",
+    "縦読み / ホイールまたはドラッグで移動": "Vertical / Wheel or drag to scroll",
     "H / ?: このヘルプを表示": "H / ?: show this help",
     "画面左右クリック: 次へ/前へ（読書方向に連動）": "Click screen edges: next/previous (follows reading direction)",
     "Shift+画面左右クリック: 1ページ進む/戻す": "Shift+click screen edges: move forward/back one page",
