@@ -206,11 +206,12 @@ NOISE_LABELS = {
 def viewer_shortcuts_text(
     reading_direction: str,
     available_actions: frozenset[str] = frozenset({"always", "bookmark_add", "bookmark_list"}),
+    overrides: dict[str, str] | None = None,
 ) -> str:
     """Render the registry's help rows using the current application language."""
     return "\n".join(
         tr(entry.template, keys=entry.keys) if entry.keys is not None else tr(entry.template, **(entry.values or {}))
-        for entry in help_entries(reading_direction, available_actions)
+        for entry in help_entries(reading_direction, available_actions, overrides)
     )
 
 
@@ -539,6 +540,8 @@ class SpreadWindow(QMainWindow):
         self.next_book_label = next_book_label
         self.close_callback = close_callback
         self.settings_path = settings_path or DEFAULT_QUALITY_SETTINGS_PATH
+        from mangacrisp_app.quality_settings import load_reader_shortcuts
+        self.shortcut_overrides = load_reader_shortcuts(self.settings_path)
         self.quality_preferences = load_quality_preferences(self.settings_path)
         self.custom_presets = list(self.quality_preferences["custom_presets"])
         self.settings_ui_mode = self.quality_preferences["ui_mode"]
@@ -859,6 +862,9 @@ class SpreadWindow(QMainWindow):
             self.page_turn_mode_combo.setCurrentIndex(selected_page_turn_index)
             self.page_turn_mode_combo.blockSignals(False)
         layout.addWidget(self.page_turn_mode_combo)
+        self.shortcut_editor_button = QPushButton(tr("読書ショートカット"), controls)
+        self.shortcut_editor_button.clicked.connect(self.edit_shortcuts)
+        layout.addWidget(self.shortcut_editor_button)
         layout.addWidget(self.help_label(tr("Macで「視差効果を減らす」がオンのときは即時切替になります。")))
 
         spread_title = QLabel(tr("見開き調整"), controls)
@@ -1006,11 +1012,28 @@ class SpreadWindow(QMainWindow):
             self.statusBar().showMessage(tr("ページ送り設定を保存できませんでした。"), 3000)
         self.cancel_page_turn()
 
+    def edit_shortcuts(self) -> None:
+        from mangacrisp_app.shortcut_editor import ShortcutEditor
+
+        editor = ShortcutEditor(self, self.settings_path, self.reading_direction, self.shortcut_overrides)
+        if editor.exec():
+            self.shortcut_overrides = editor.overrides
+            for action, buttons in self.reader_action_buttons.items():
+                shortcut = action_keycap(action, self.reading_direction, self.shortcut_overrides)
+                for button in buttons:
+                    button.shortcut = shortcut
+                    button.keycap_label.setText(shortcut)
+                    button.setAccessibleDescription(shortcut)
+                    button.updateGeometry()
+            self.position_reading_info_overlay()
+        editor.deleteLater()
+        self.setFocus()
+
     def make_reader_action(self, action: str, parent: QWidget, *, compact: bool = False) -> ShortcutButton:
         callback = lambda: self.invoke_reader_action(action)
         button = ShortcutButton(
             tr(action_label(action)),
-            action_keycap(action, self.reading_direction),
+            action_keycap(action, self.reading_direction, self.shortcut_overrides),
             parent,
             compact=compact,
         )
@@ -1715,7 +1738,7 @@ class SpreadWindow(QMainWindow):
         return label
 
     def help_text(self) -> str:
-        return viewer_shortcuts_text(self.reading_direction, self.available_reader_actions())
+        return viewer_shortcuts_text(self.reading_direction, self.available_reader_actions(), self.shortcut_overrides)
 
     def current_quality_mode(self) -> str:
         if bool(getattr(self, "original_check", None) and self.original_check.isChecked()):
@@ -2185,6 +2208,8 @@ class SpreadWindow(QMainWindow):
             Qt.Key_Escape: "escape",
         }
         key_name = key_names.get(key)
+        if key_name is None and Qt.Key_A <= key <= Qt.Key_Z:
+            key_name = chr(key).lower()
         if key_name is None:
             return False
         modifier_names = frozenset(
@@ -2202,6 +2227,7 @@ class SpreadWindow(QMainWindow):
             modifier_names,
             self.reading_direction,
             self.available_reader_actions(),
+            self.shortcut_overrides,
         )
         return self.invoke_reader_action(action) if action is not None else False
 
@@ -2464,7 +2490,7 @@ class SpreadWindow(QMainWindow):
             self.setFocus(Qt.ActiveWindowFocusReason)
 
     def show_shortcuts_help(self) -> None:
-        show_help_dialog(self, viewer_shortcuts_text(self.reading_direction, self.available_reader_actions()))
+        show_help_dialog(self, self.help_text())
         self.activateWindow()
         self.setFocus(Qt.ActiveWindowFocusReason)
 

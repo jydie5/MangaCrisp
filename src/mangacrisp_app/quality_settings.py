@@ -39,6 +39,26 @@ def _save_setting(path: Path, key: str, value: Any) -> None:
         temporary_path.replace(path)
 
 
+def load_reader_shortcuts(path: Path) -> dict[str, str]:
+    from .reader_actions import effective_bindings
+
+    value = load_settings_file(path).get("reader_shortcuts")
+    if not isinstance(value, dict):
+        return {}
+    try:
+        effective_bindings("rtl", value)
+    except ValueError:
+        return {}
+    return value
+
+
+def save_reader_shortcuts(path: Path, overrides: dict[str, str]) -> None:
+    from .reader_actions import effective_bindings
+
+    effective_bindings("rtl", overrides)
+    _save_setting(path, "reader_shortcuts", overrides)
+
+
 def load_page_turn_mode(settings_path: Path | None) -> str:
     settings = load_settings_file(settings_path or DEFAULT_QUALITY_SETTINGS_PATH)
     mode = settings.get("page_turn_mode")
