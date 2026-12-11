@@ -28,7 +28,13 @@ def load_settings_file(settings_path: Path) -> dict[str, Any]:
 
 def _save_setting(path: Path, key: str, value: Any) -> None:
     path = path.expanduser()
-    settings = load_settings_file(path)
+    try:
+        with path.open(encoding="utf-8") as handle:
+            settings = json.load(handle)
+    except FileNotFoundError:
+        settings = {}
+    if not isinstance(settings, dict):
+        raise ValueError("Cannot update a non-object settings file")
     settings[key] = value
     path.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=path.parent) as staging:

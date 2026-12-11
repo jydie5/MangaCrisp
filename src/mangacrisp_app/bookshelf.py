@@ -597,7 +597,7 @@ class BookshelfWindow(QMainWindow):
         self.quality_demo_button = QPushButton(tr("画質比較デモ"), root)
         self.quality_demo_button.setObjectName("secondaryButton")
         self.quality_demo_button.setToolTip(
-            tr("3枚の画像でページ送りとOキーの原画比較を試せます。")
+            tr("3枚の画像でページ送りと原画比較を試せます。")
         )
         self.quality_demo_button.clicked.connect(self.open_quality_demo)
         header_row.addWidget(self.quality_demo_button)
@@ -1519,10 +1519,11 @@ class BookshelfWindow(QMainWindow):
             self.status_label.setText(tr("画質比較デモを開けません: {error}", error=exc))
             return
 
-        hint = QLabel(tr("画質比較デモ: ←/→でページ送り、Oで原画比較。"), window.statusBar())
+        hint = QLabel(window.statusBar())
         hint.setObjectName("qualityDemoHint")
+        window.refresh_shortcut_hints()
         hint.setStyleSheet("color: #aaaaaa; padding: 0 6px;")
-        hint.setToolTip(tr("3枚の画像でページ送りとOキーの原画比較を試せます。"))
+        hint.setToolTip(tr("3枚の画像でページ送りと原画比較を試せます。"))
         window.statusBar().addPermanentWidget(hint)
         # Keep the status bar quiet after the first-use cue; the bookshelf
         # button tooltip and the reader's center controls remain discoverable.

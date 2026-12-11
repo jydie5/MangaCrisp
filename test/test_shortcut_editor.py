@@ -25,6 +25,14 @@ def test_invalid_bindings_use_defaults_and_cannot_replace_settings(tmp_path, bad
     assert path.read_bytes() == before
 
 
+def test_damaged_settings_are_not_overwritten(tmp_path):
+    path = tmp_path / "settings.json"
+    path.write_text('{"library_dir":')
+    with pytest.raises(ValueError):
+        save_reader_shortcuts(path, {"settings": "J"})
+    assert path.read_text() == '{"library_dir":'
+
+
 def test_editor_conflict_cancel_reset_and_storage_failure(qapp, tmp_path):
     path = tmp_path / "settings.json"
     path.write_text('{"language":"ja","page_turn_mode":"curl"}')
@@ -53,6 +61,7 @@ def test_apply_to_keys_help_keycap_and_reopen(qapp, tmp_path, monkeypatch):
     def choose(dialog):
         field = dialog.fields["settings"]
         field.setCurrentIndex(field.findData("Shift+R"))
+        dialog.fields["width"].setCurrentIndex(dialog.fields["width"].findData("X"))
         dialog.accept()
         return dialog.result()
 
@@ -63,6 +72,8 @@ def test_apply_to_keys_help_keycap_and_reopen(qapp, tmp_path, monkeypatch):
             if first:
                 window.edit_shortcuts()
             assert "Shift+R:" in window.help_text()
+            assert "Shift+R" in window.close_settings_button.text()
+            assert window.zoom_mode_combo.itemText(1).endswith("  X")
             assert window.reader_action_buttons["settings"][0].keycap_label.text() == "Shift+R"
             with patch.object(window, "invoke_reader_action", return_value=True) as invoke:
                 assert not window.handle_navigation_key(Qt.Key_P)
