@@ -3,6 +3,12 @@
 ## Windows Preview b0.9 (2026-12-12)
 
 [Release details](../releases/windows-preview-0.7.1b0.9.md) · PR #95.
+Tag `windows-preview-0.7.1b0.9` points to main 4f6f38f. Verified all four
+release digests, re-downloaded the public ZIP and checksum and compared them
+to CI. After installation, removed both local ZIP/checksum pairs (220,629,128
+bytes). The installed executable passed isolated startup after cleanup.
+Preserved the b0.8 rollback folder and existing user data.
+
 Windows local Qt offscreen suite with Vertical available, and again with
 `MANGACRISP_VERTICAL_READER=0`: 503 passed, 9 skipped and 12 subtests passed
 in each configuration. See the [ten-minute navigation workload](vertical-reader.md#synthetic-workload--合成画像の測定)

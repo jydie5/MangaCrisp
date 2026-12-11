@@ -35,3 +35,8 @@ ZIPを新しいフォルダーにすべて展開し、MangaCrisp.exeを起動し
 [Windows CI](https://github.com/jydie5/MangaCrisp/actions/runs/48810412906)
 · PR #95 · source 5f05f49. Product version remains 0.7.1b0.
 Use the tag and ZIP checksum to distinguish builds with the same filename.
+
+The CI tree matches main 4f6f38f. Distribution audit and isolated Windows
+startup passed. ZIP: 110,314,445 bytes, 380 files.
+
+SHA-256: `dfbe024f190af52327554635f9c9b36224f5c53fd96ca6d9ae96ae6f7e4a8980`
