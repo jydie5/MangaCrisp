@@ -2,6 +2,30 @@
 
 この文書は、公開後の機能追加と修正をユーザー価値単位で管理します。実装中の詳細はGitHub IssueとDraft Pull Requestで追跡します。
 
+## F17 B — 開発中 / In development (not in b0.8)
+
+本棚で「保存先なし」と表示された外部の単画像または画像フォルダーを1冊だけ選び、
+右クリック →「保存先を選び直す…」。旧・新パスとページ数を確認して承認します。
+ページ番号は維持しますが、同じ場面・順序かどうかはご自身でご確認ください。
+管理コピー・PDF・アーカイブは対象外です。大きなフォルダーでは確認に時間がかかります。
+
+Right-click one **Missing** external image or image folder and choose **Relink source…**.
+Review both paths and the page count. Cancel is the default. Page numbers are
+preserved, not verified against the original content. Managed copies, PDFs and
+archives are excluded. Checking a large folder may take time.
+
+## F17 A — 開発中 / In development (not in b0.8)
+
+本棚で保存先を確認中・見つからない・アクセス不可の表示を追加。利用可能なら通常の進捗を表示します。
+外付けドライブをつなぎ直したら「…」→「本の保存場所を再確認」。検索や並べ替えでは再検査しません。
+存在と種類のみを検査し、破損・内容までは保証しません。削除や自動取り込みは行いません。
+
+The shelf checks each local path and expected file type in the background. Checking,
+Missing and Inaccessible replace the progress line until the source is available.
+After reconnecting a drive use **… → Recheck book locations**. No automatic
+deletion or import. This does not check contents or integrity. Opening has a
+10-second metadata timeout; actual decoding and archive loading are unchanged.
+
 ## 2026-12-11 Windows Preview b0.8
 
 [Windows b0.8](docs/releases/windows-preview-0.7.1b0.8.md)にページ送り4種と画質比較デモを収録。

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import shutil
 import sys
 import threading
@@ -206,11 +207,12 @@ NOISE_LABELS = {
 def viewer_shortcuts_text(
     reading_direction: str,
     available_actions: frozenset[str] = frozenset({"always", "bookmark_add", "bookmark_list"}),
+    overrides: dict[str, str] | None = None,
 ) -> str:
     """Render the registry's help rows using the current application language."""
     return "\n".join(
-        tr(entry.template, keys=entry.keys) if entry.keys is not None else tr(entry.template)
-        for entry in help_entries(reading_direction, available_actions)
+        tr(entry.template, keys=entry.keys) if entry.keys is not None else tr(entry.template, **(entry.values or {}))
+        for entry in help_entries(reading_direction, available_actions, overrides)
     )
 
 
@@ -539,6 +541,8 @@ class SpreadWindow(QMainWindow):
         self.next_book_label = next_book_label
         self.close_callback = close_callback
         self.settings_path = settings_path or DEFAULT_QUALITY_SETTINGS_PATH
+        from mangacrisp_app.quality_settings import load_reader_shortcuts
+        self.shortcut_overrides = load_reader_shortcuts(self.settings_path)
         self.quality_preferences = load_quality_preferences(self.settings_path)
         self.custom_presets = list(self.quality_preferences["custom_presets"])
         self.settings_ui_mode = self.quality_preferences["ui_mode"]
@@ -681,6 +685,12 @@ class SpreadWindow(QMainWindow):
         self.next_book_banner.setVisible(False)
         self.next_book_banner.setCursor(Qt.ArrowCursor)
         self.viewport = SpreadViewport(image_host)
+        self.vertical_reader = None
+        if self.pages and os.environ.get("MANGACRISP_VERTICAL_READER", "1") == "1":
+            from mangacrisp_app.vertical_reader import VerticalReader
+            self.vertical_reader = VerticalReader(self)
+            image_host_layout.addWidget(self.vertical_reader, 1)
+            self.vertical_reader.hide()
         self.page_layout = self.viewport.page_layout
         self._ensure_page_turn_layer()
         # Keep the established pane attributes as compatibility aliases for
@@ -694,6 +704,7 @@ class SpreadWindow(QMainWindow):
         self.build_reading_overlay(image_host)
         root_layout.addWidget(image_host, 1)
         self.controls_panel = self.build_controls()
+        self.refresh_shortcut_hints()
         root_layout.addWidget(self.controls_panel, 0)
         self.setCentralWidget(root)
         QApplication.instance().installEventFilter(self)
@@ -734,8 +745,8 @@ class SpreadWindow(QMainWindow):
         title = QLabel(tr("読書設定"), controls)
         title.setStyleSheet("font-weight: bold; font-size: 18px;")
         header.addWidget(title, 1)
-        help_button = QPushButton("×  P", controls)
-        help_button.setFixedWidth(62)
+        help_button = self.close_settings_button = QPushButton(controls)
+        help_button.setMinimumWidth(62)
         help_button.setToolTip(tr("読書設定を閉じる"))
         help_button.clicked.connect(self.toggle_controls)
         header.addWidget(help_button)
@@ -833,7 +844,11 @@ class SpreadWindow(QMainWindow):
         self.page_layout_combo.hide()
         layout_row = QHBoxLayout()
         self.layout_buttons = {}
-        for mode, title in (("spread", "見開き"), ("single", "単ページ")):
+        layouts = [("spread", "見開き"), ("single", "単ページ")]
+        if self.vertical_reader is not None:
+            layouts.append(("vertical", "縦読み"))
+            self.page_layout_combo.addItem(tr("縦読み"), "vertical")
+        for mode, title in layouts:
             # V toggles layouts; it does not select either of these two choices.
             button = QPushButton(tr(title), controls)
             button.setCheckable(True)
@@ -859,6 +874,9 @@ class SpreadWindow(QMainWindow):
             self.page_turn_mode_combo.setCurrentIndex(selected_page_turn_index)
             self.page_turn_mode_combo.blockSignals(False)
         layout.addWidget(self.page_turn_mode_combo)
+        self.shortcut_editor_button = QPushButton(tr("読書ショートカット"), controls)
+        self.shortcut_editor_button.clicked.connect(self.edit_shortcuts)
+        layout.addWidget(self.shortcut_editor_button)
         layout.addWidget(self.help_label(tr("Macで「視差効果を減らす」がオンのときは即時切替になります。")))
 
         spread_title = QLabel(tr("見開き調整"), controls)
@@ -1006,11 +1024,43 @@ class SpreadWindow(QMainWindow):
             self.statusBar().showMessage(tr("ページ送り設定を保存できませんでした。"), 3000)
         self.cancel_page_turn()
 
+    def refresh_shortcut_hints(self) -> None:
+        def key(action):
+            return action_keycap(action, self.reading_direction, self.shortcut_overrides)
+
+        self.close_settings_button.setText(f"×  {key('settings')}")
+        for action in ("fit", "width", "actual"):
+            row = self.zoom_mode_combo.findData(action)
+            self.zoom_mode_combo.setItemText(row, f"{tr(action_label(action))}  {key(action)}")
+        for action, button in (("zoom_in", self.zoom_in_button), ("zoom_out", self.zoom_out_button)):
+            button.setToolTip(f"{tr(action_label(action))} ({key(action)})")
+        hint = self.findChild(QLabel, "qualityDemoHint")
+        if hint is not None:
+            hint.setText(tr("画質比較デモ: ←/→でページ送り、{key}で原画比較。", key=key("original")))
+
+    def edit_shortcuts(self) -> None:
+        from mangacrisp_app.shortcut_editor import ShortcutEditor
+
+        editor = ShortcutEditor(self, self.settings_path, self.reading_direction, self.shortcut_overrides)
+        if editor.exec():
+            self.shortcut_overrides = editor.overrides
+            self.refresh_shortcut_hints()
+            for action, buttons in self.reader_action_buttons.items():
+                shortcut = action_keycap(action, self.reading_direction, self.shortcut_overrides)
+                for button in buttons:
+                    button.shortcut = shortcut
+                    button.keycap_label.setText(shortcut)
+                    button.setAccessibleDescription(shortcut)
+                    button.updateGeometry()
+            self.position_reading_info_overlay()
+        editor.deleteLater()
+        self.setFocus()
+
     def make_reader_action(self, action: str, parent: QWidget, *, compact: bool = False) -> ShortcutButton:
         callback = lambda: self.invoke_reader_action(action)
         button = ShortcutButton(
             tr(action_label(action)),
-            action_keycap(action, self.reading_direction),
+            action_keycap(action, self.reading_direction, self.shortcut_overrides),
             parent,
             compact=compact,
         )
@@ -1192,6 +1242,14 @@ class SpreadWindow(QMainWindow):
     ) -> None:
         if not isfinite(zoom):
             return
+        if self.page_layout_mode == "vertical":
+            area = self.vertical_reader
+            if mode == "actual":
+                zoom = self.image_size(self.index)[0] / max(1, area.viewport().width() * area.devicePixelRatioF())
+            elif mode in {"width", "fit"}:
+                zoom = 1.0
+            area.set_zoom(zoom, mode=mode)
+            return
         zoom = max(0.01, float(zoom))
         if normal_range:
             zoom = min(MAX_ZOOM_FACTOR, max(MIN_ZOOM_FACTOR, zoom))
@@ -1226,9 +1284,15 @@ class SpreadWindow(QMainWindow):
         )
 
     def zoom_in(self) -> None:
+        if self.page_layout_mode == "vertical":
+            self.vertical_reader.set_zoom(self.vertical_reader.zoom * ZOOM_STEP)
+            return
         self.set_viewport_zoom(self.viewport.zoom_factor * ZOOM_STEP, mode="custom")
 
     def zoom_out(self) -> None:
+        if self.page_layout_mode == "vertical":
+            self.vertical_reader.set_zoom(self.vertical_reader.zoom / ZOOM_STEP)
+            return
         self.set_viewport_zoom(self.viewport.zoom_factor / ZOOM_STEP, mode="custom")
 
     def viewport_mode_signature(self, mode: str) -> tuple:
@@ -1331,6 +1395,11 @@ class SpreadWindow(QMainWindow):
         ):
             return False
         target_index = page_number - 1
+        if self.page_layout_mode == "vertical":
+            self.reading_page_input_dirty = False
+            self.vertical_reader.jump(target_index)
+            self.update_reading_info()
+            return True
         if self.page_layout_mode == "spread":
             target_index = standard_spread_index(target_index, self.cover_single)
         if target_index == self.index:
@@ -1368,7 +1437,7 @@ class SpreadWindow(QMainWindow):
                 elif action == "fullscreen":
                     button.set_title(tr("全画面を解除" if states[action] else "全画面"))
                 elif action == "layout":
-                    button.set_title(tr("見開き" if states[action] else "単ページ"))
+                    button.set_title(tr("縦読み" if self.page_layout_mode == "vertical" else "見開き" if states[action] else "単ページ"))
         for name, button in getattr(self, "preset_buttons", {}).items():
             button.setChecked(name == self.current_quality_preset)
         for mode, button in getattr(self, "layout_buttons", {}).items():
@@ -1715,7 +1784,7 @@ class SpreadWindow(QMainWindow):
         return label
 
     def help_text(self) -> str:
-        return viewer_shortcuts_text(self.reading_direction, self.available_reader_actions())
+        return viewer_shortcuts_text(self.reading_direction, self.available_reader_actions(), self.shortcut_overrides)
 
     def current_quality_mode(self) -> str:
         if bool(getattr(self, "original_check", None) and self.original_check.isChecked()):
@@ -2185,6 +2254,8 @@ class SpreadWindow(QMainWindow):
             Qt.Key_Escape: "escape",
         }
         key_name = key_names.get(key)
+        if key_name is None and Qt.Key_A <= key <= Qt.Key_Z:
+            key_name = chr(key).lower()
         if key_name is None:
             return False
         modifier_names = frozenset(
@@ -2202,6 +2273,7 @@ class SpreadWindow(QMainWindow):
             modifier_names,
             self.reading_direction,
             self.available_reader_actions(),
+            self.shortcut_overrides,
         )
         return self.invoke_reader_action(action) if action is not None else False
 
@@ -2262,7 +2334,7 @@ class SpreadWindow(QMainWindow):
         return True
 
     def page_turn_step(self) -> int:
-        return 1 if self.page_layout_mode == "single" else 2
+        return 2 if self.page_layout_mode == "spread" else 1
 
     def on_page_layout_changed(self) -> None:
         self.set_page_layout(str(self.page_layout_combo.currentData()))
@@ -2272,11 +2344,27 @@ class SpreadWindow(QMainWindow):
         self.set_page_layout(mode)
 
     def set_page_layout(self, mode: str) -> None:
-        mode = "single" if mode == "single" else "spread"
+        mode = mode if mode in self.layout_buttons else "spread"
         if mode == self.page_layout_mode:
             return
         self.cancel_page_turn()
         self.page_layout_mode = mode
+        target_index = self.index
+        if self.vertical_reader is not None:
+            self.viewport.setVisible(mode != "vertical")
+            self.vertical_reader.setVisible(mode == "vertical")
+            self.page_turn_mode_combo.setEnabled(mode != "vertical")
+            if mode == "vertical":
+                self.display_warm_timer.stop()
+                self.left.clear()
+                self.right.clear()
+                self.desired_display_keys.clear()
+                self.fallback_display_keys.clear()
+                self.shown_display_keys.clear()
+                self.vertical_reader.jump(target_index)
+            else:
+                self.vertical_reader.clear()
+                self.zoom_value_label.setText(tr("全体比 ×{factor}", factor=f"{self.viewport.zoom_factor:.2f}"))
         if mode == "spread":
             self.index = standard_spread_index(self.index, self.cover_single)
         self.viewport.set_spread_visible(mode == "spread")
@@ -2301,6 +2389,9 @@ class SpreadWindow(QMainWindow):
 
     def move_by(self, step: int) -> None:
         if not self.pages:
+            return
+        if self.page_layout_mode == "vertical":
+            self.vertical_reader.jump(max(0, min(len(self.pages) - 1, self.index + step)))
             return
         previous_index = self.index
         if self.cover_single and step == 2 and self.index == 0:
@@ -2464,7 +2555,7 @@ class SpreadWindow(QMainWindow):
             self.setFocus(Qt.ActiveWindowFocusReason)
 
     def show_shortcuts_help(self) -> None:
-        show_help_dialog(self, viewer_shortcuts_text(self.reading_direction, self.available_reader_actions()))
+        show_help_dialog(self, self.help_text())
         self.activateWindow()
         self.setFocus(Qt.ActiveWindowFocusReason)
 
@@ -2594,6 +2685,9 @@ class SpreadWindow(QMainWindow):
     def update_spread_status(self) -> None:
         if not hasattr(self, "spread_status"):
             return
+        if self.page_layout_mode == "vertical":
+            self.spread_status.setText(tr("縦読み / ホイールまたはドラッグで移動"))
+            return
         if self.page_layout_mode == "single":
             self.spread_status.setText(tr("単ページ / 1画像ずつ / 中央表示"))
             return
@@ -2606,6 +2700,12 @@ class SpreadWindow(QMainWindow):
 
     def render_spread(self, high_quality: bool | None = None) -> None:
         if self.is_closing:
+            return
+        if self.page_layout_mode == "vertical":
+            self.vertical_reader.refresh()
+            self.update_quality_state()
+            self.update_reading_info()
+            self.request_prefetch()
             return
         if not isinstance(high_quality, bool):
             high_quality = not self.fast_resize_render
@@ -2698,6 +2798,11 @@ class SpreadWindow(QMainWindow):
         return self.display_source_for_index(index)[0]
 
     def display_source_for_index(self, index: int) -> tuple[Path, bool]:
+        if self.page_layout_mode == "vertical":
+            corrected = self.processed_pages[index]
+            if not self.original_check.isChecked() and corrected and not self.should_skip_upscale(index):
+                return corrected, True
+            return self.pages[index], False
         visible_indexes = self.visible_page_indexes()
         show_original = index in visible_indexes and self.visible_spread_uses_original(visible_indexes)
         display_path = self.pages[index] if show_original else self.processed_pages[index] or self.pages[index]
@@ -2812,6 +2917,9 @@ class SpreadWindow(QMainWindow):
         self.apply_ready_spread_pixmaps()
 
     def apply_ready_spread_pixmaps(self) -> None:
+        if self.page_layout_mode == "vertical":
+            self.vertical_reader.apply_ready()
+            return
         labels = (self.left, self.right)
         desired = [(label, self.desired_display_keys.get(id(label))) for label in labels]
         fallback = [(label, self.fallback_display_keys.get(id(label))) for label in labels]
@@ -2921,6 +3029,8 @@ class SpreadWindow(QMainWindow):
         self.warm_display_pixmap_cache(indexes)
 
     def visible_page_indexes(self) -> list[int]:
+        if self.page_layout_mode == "vertical":
+            return self.vertical_reader.visible or [self.index]
         if self.index < 0 or self.index >= len(self.pages):
             return []
         if self.page_layout_mode == "single":
@@ -3024,6 +3134,8 @@ class SpreadWindow(QMainWindow):
             self.sync_page_jump_spin(current_page)
 
     def is_at_end(self) -> bool:
+        if self.page_layout_mode == "vertical":
+            return self.vertical_reader._at_end
         visible_indexes = self.visible_page_indexes()
         return bool(visible_indexes and visible_indexes[-1] >= len(self.pages) - 1)
 
@@ -3051,6 +3163,8 @@ class SpreadWindow(QMainWindow):
             self.next_book_callback()
 
     def visible_and_prefetch_indexes(self) -> list[int]:
+        if self.page_layout_mode == "vertical":
+            return list(self.vertical_reader.wanted) if self.prefetch_enabled else self.visible_page_indexes()
         return prefetch_window_indexes(
             self.index,
             len(self.pages),
@@ -3370,6 +3484,11 @@ class SpreadWindow(QMainWindow):
         self.last_disk_cache_prune_signature = None
         self.cache_maintenance_timer.start(CACHE_MAINTENANCE_DEBOUNCE_MS)
         self.processed_pages[index] = output_path
+        if self.page_layout_mode == "vertical":
+            if index in self.vertical_reader.wanted:
+                self.vertical_reader.refresh()
+                self.update_quality_state()
+            return
         visible_indexes = self.visible_page_indexes()
         if index in visible_indexes and not self.visible_missing_correction_indexes(visible_indexes):
             self.render_spread(high_quality=True)
@@ -3439,6 +3558,8 @@ class SpreadWindow(QMainWindow):
             super().closeEvent(event)
             return
         self.is_closing = True
+        if self.vertical_reader is not None:
+            self.vertical_reader.clear()
         self.cancel_page_turn()
         self.prefetch_suspended = True
         self.processing_generation += 1

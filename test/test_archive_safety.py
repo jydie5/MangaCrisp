@@ -1,5 +1,7 @@
 import errno
 import io
+import sys
+from types import SimpleNamespace
 import zipfile
 from pathlib import Path
 
@@ -15,6 +17,44 @@ from mangacrisp_app.archive_utils import (
     validate_extracted_tree,
 )
 from mangacrisp_app.page_provider import open_pages_for_viewer
+from mangacrisp_app import archive_utils
+
+
+def test_7z_rejects_unsafe_listing_before_extraction(tmp_path, monkeypatch):
+    from contextlib import nullcontext
+
+    entry = SimpleNamespace(filename="../invalid.txt", is_directory=False)
+    archive = SimpleNamespace(list=lambda: [entry])
+    fake = SimpleNamespace(SevenZipFile=lambda *a, **kw: nullcontext(archive))
+    monkeypatch.setitem(sys.modules, "py7zr", fake)
+    monkeypatch.setattr(archive_utils, "extract_external_archive_images",
+                        lambda *a, **kw: pytest.fail("validation must not fall back"))
+    with pytest.raises(RuntimeError, match="unsafe archive member"):
+        archive_utils.extract_7z_images(tmp_path / "sample.7z", tmp_path)
+
+
+@pytest.mark.parametrize("failure", ["exit", "spawn", "oversized"])
+def test_external_failure_discards_staging_and_preserves_destination(tmp_path, monkeypatch, failure):
+    destination = tmp_path / "existing"
+    destination.mkdir()
+    original = destination / "page.png"
+    original.write_bytes(b"original")
+    monkeypatch.setattr(archive_utils, "list_external_archive_members", lambda *a, **kw: [])
+    monkeypatch.setattr(archive_utils, "external_archive_extract_command",
+                        lambda source, stage: ["fake", stage])
+    monkeypatch.setattr(archive_utils, "MAX_ARCHIVE_SINGLE_FILE_BYTES", 2)
+
+    def run(command, **kwargs):
+        (command[1] / "page.png").write_bytes(b"partial")
+        if failure == "spawn":
+            raise OSError("unavailable")
+        return SimpleNamespace(returncode=int(failure == "exit"), stderr="failed", stdout="")
+
+    monkeypatch.setattr(archive_utils.subprocess, "run", run)
+    with pytest.raises(OSError if failure == "spawn" else RuntimeError):
+        archive_utils.extract_external_archive_images(tmp_path / "sample.rar", destination)
+    assert original.read_bytes() == b"original"
+    assert list(tmp_path.iterdir()) == [destination]
 
 
 def test_archive_member_path_rejects_traversal_and_absolute_paths(tmp_path: Path) -> None:

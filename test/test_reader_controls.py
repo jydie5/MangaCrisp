@@ -64,7 +64,10 @@ class ReaderControlsTests(ViewerWindowTestCase):
         for name in ("原画", "自然", "クリーニング", "高画質"):
             self.assertIn(name, self.window.preset_buttons)
             self.assertIsInstance(self.window.preset_buttons[name], ChoiceButton)
-        self.assertEqual(set(self.window.layout_buttons), {"spread", "single"})
+        expected_layouts = {"spread", "single"}
+        if os.environ.get("MANGACRISP_VERTICAL_READER", "1") == "1":
+            expected_layouts.add("vertical")
+        self.assertEqual(set(self.window.layout_buttons), expected_layouts)
         self.assertTrue(
             all(isinstance(button, QPushButton) for button in self.window.layout_buttons.values())
         )

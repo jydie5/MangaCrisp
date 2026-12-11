@@ -6,6 +6,7 @@ from pathlib import Path
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PIL import Image
+from PySide6.QtTest import QTest
 
 import mangacrisp_app.viewer as viewer_module
 from mangacrisp_app.bookshelf import BookshelfWindow, reading_state_from_window
@@ -21,6 +22,15 @@ from mangacrisp_app.quality_settings import (
     save_quality_preferences,
 )
 from mangacrisp_app.viewer import SpreadWindow
+
+
+def _open(shelf: BookshelfWindow, book_id: str) -> None:
+    shelf.open_book(book_id)
+    for _ in range(200):
+        if shelf.active_reader is not None:
+            return
+        QTest.qWait(10)
+    raise AssertionError(shelf.status_label.text())
 
 
 def _pages(root: Path, count: int = 6) -> list[Path]:
@@ -147,7 +157,7 @@ def test_bookshelf_restores_valid_state_and_falls_back_for_deleted_preset(
         )
         settings_before = paths.settings_path.read_bytes()
         shelf = BookshelfWindow(library)
-        shelf.open_book(book.id)
+        _open(shelf, book.id)
         reader = shelf.active_reader
         assert reader is not None
         assert (reader.index, reader.page_layout_mode, reader.reading_direction, reader.spread_order) == (
@@ -175,7 +185,7 @@ def test_bookshelf_restores_valid_state_and_falls_back_for_deleted_preset(
                 correction_preset="deleted custom preset",
             )
         )
-        shelf.open_book(book.id)
+        _open(shelf, book.id)
         reader = shelf.active_reader
         assert reader is not None
         assert (reader.page_layout_mode, reader.reading_direction, reader.quality_preset_for_state) == (
@@ -192,7 +202,7 @@ def test_bookshelf_restores_valid_state_and_falls_back_for_deleted_preset(
                 correction_preset="原画",
             )
         )
-        shelf.open_book(book.id)
+        _open(shelf, book.id)
         reader = shelf.active_reader
         assert reader is not None
         assert reader.quality_preset_for_state == "原画"
@@ -263,7 +273,7 @@ def test_bookshelf_keeps_two_books_custom_and_original_states_isolated(
         settings_before = paths.settings_path.read_bytes()
         shelf = BookshelfWindow(library)
 
-        shelf.open_book(book_a.id)
+        _open(shelf, book_a.id)
         reader_a = shelf.active_reader
         assert reader_a is not None
         assert (reader_a.index, reader_a.page_layout_mode, reader_a.quality_preset_for_state) == (
@@ -276,7 +286,7 @@ def test_bookshelf_keeps_two_books_custom_and_original_states_isolated(
         reader_a.close()
         qapp.processEvents()
 
-        shelf.open_book(book_b.id)
+        _open(shelf, book_b.id)
         reader_b = shelf.active_reader
         assert reader_b is not None
         assert (reader_b.index, reader_b.page_layout_mode, reader_b.quality_preset_for_state) == (
@@ -288,7 +298,7 @@ def test_bookshelf_keeps_two_books_custom_and_original_states_isolated(
         reader_b.close()
         qapp.processEvents()
 
-        shelf.open_book(book_a.id)
+        _open(shelf, book_a.id)
         reopened_a = shelf.active_reader
         assert reopened_a is not None
         assert (reopened_a.index, reopened_a.page_layout_mode, reopened_a.quality_preset_for_state) == (

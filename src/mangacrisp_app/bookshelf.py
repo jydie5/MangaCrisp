@@ -5,9 +5,13 @@ import shutil
 import sqlite3
 import sys
 import threading
+import time
+import unicodedata
+from collections.abc import Iterable
 from pathlib import Path
 
 from mangacrisp_app.archive_utils import is_image, natural_sort_key
+from mangacrisp_app.book_availability import Availability, AvailabilityScan
 from mangacrisp_app.branding import APP_NAME
 from mangacrisp_app.capture_window import CaptureWindow
 from mangacrisp_app.correction_cache import remove_enhancement_cache_for_sources
@@ -34,6 +38,7 @@ from mangacrisp_app.page_provider import (
     open_pages_for_viewer,
 )
 from mangacrisp_app.platform import open_directory
+from mangacrisp_app.relink import apply_relink, external_image, preview_relink
 from mangacrisp_app.viewer import (
     DEFAULT_FORWARD_PREFETCH_COUNT,
     DEFAULT_PREVIOUS_PREFETCH_COUNT,
@@ -43,6 +48,17 @@ from mangacrisp_app.viewer import (
     default_spread_order,
     show_help_dialog,
 )
+
+
+def duplicate_candidates(books: Iterable[Book]) -> list[list[Book]]:
+    """Group shelf metadata only; never open files or infer content equality."""
+    groups: dict[tuple[str, int], list[Book]] = {}
+    for book in books:
+        title = " ".join(unicodedata.normalize("NFKC", book.title).casefold().split())
+        if title and book.page_count and book.page_count > 0:
+            groups.setdefault((title, book.page_count), []).append(book)
+    return [group for group in groups.values() if len(group) > 1]
+
 
 if PYSIDE_IMPORT_ERROR is None:
     from PySide6.QtCore import (
@@ -58,6 +74,9 @@ if PYSIDE_IMPORT_ERROR is None:
     from PySide6.QtWidgets import (
         QApplication,
         QComboBox,
+        QDialog,
+        QDialogButtonBox,
+        QPlainTextEdit,
         QFileDialog,
         QHBoxLayout,
         QLabel,
@@ -213,7 +232,7 @@ def reading_state_from_window(book_id: str, window: SpreadWindow) -> ReadingStat
     return ReadingState(
         book_id=book_id,
         page_index=window.index,
-        spread_mode=window.page_layout_mode,
+        spread_mode="single" if window.page_layout_mode == "vertical" else window.page_layout_mode,
         reading_direction=window.reading_direction,
         cover_single=window.cover_single,
         fit_mode="page",
@@ -545,6 +564,17 @@ class BookshelfWindow(QMainWindow):
         self.register_done_count = 0
         self.register_running = False
         self._book_snapshot: list[BookSnapshot] = []
+        self._scan = AvailabilityScan()
+        self._open_scan = AvailabilityScan()
+        self._pending_open: tuple[Book, bool, float] | None = None
+        self._open_timer = QTimer(self)
+        self._open_timer.setInterval(20)
+        self._open_timer.timeout.connect(self._finish_open_check)
+        self._scan_timer = QTimer(self)
+        self._scan_timer.setInterval(100)
+        self._scan_timer.timeout.connect(self._apply_availability)
+        self._availability: dict[str, Availability] = {}
+        self._visible_items: dict[str, QListWidgetItem] = {}
         self._book_icon_cache: dict[str, QIcon | None] = {}
         self._book_icon_signatures: dict[str, tuple[str, int, int] | None] = {}
         self._discovery_selected_ids: set[str] = set()
@@ -597,7 +627,7 @@ class BookshelfWindow(QMainWindow):
         self.quality_demo_button = QPushButton(tr("画質比較デモ"), root)
         self.quality_demo_button.setObjectName("secondaryButton")
         self.quality_demo_button.setToolTip(
-            tr("3枚の画像でページ送りとOキーの原画比較を試せます。")
+            tr("3枚の画像でページ送りと原画比較を試せます。")
         )
         self.quality_demo_button.clicked.connect(self.open_quality_demo)
         header_row.addWidget(self.quality_demo_button)
@@ -626,6 +656,10 @@ class BookshelfWindow(QMainWindow):
         more_button.setToolTip(tr("その他の操作"))
         more_button.setPopupMode(QToolButton.InstantPopup)
         more_menu = QMenu(more_button)
+        self.recheck_action = more_menu.addAction(tr("本の保存場所を再確認"))
+        self.recheck_action.triggered.connect(self.reload_books)
+        self.duplicates_action = more_menu.addAction(tr("重複候補"))
+        self.duplicates_action.triggered.connect(self.show_duplicate_candidates)
         copy_diagnostics_action = QAction(tr("診断情報をコピー"), more_menu)
         copy_diagnostics_action.triggered.connect(self.copy_diagnostics)
         more_menu.addAction(copy_diagnostics_action)
@@ -799,7 +833,31 @@ class BookshelfWindow(QMainWindow):
         self.reload_books()
         QTimer.singleShot(0, self.confirm_library_location_if_needed)
 
+    def show_duplicate_candidates(self) -> None:
+        groups = duplicate_candidates(book for book, _ in self._book_snapshot)
+        dialog = QDialog(self)
+        dialog.setWindowTitle(tr("重複候補"))
+        layout = QVBoxLayout(dialog)
+        hint = QLabel(tr("タイトルとページ数が一致する本です。内容の照合や削除は行いません。"))
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+        report = QPlainTextEdit()
+        report.setReadOnly(True)
+        report.setAccessibleName(dialog.windowTitle())
+        report.setPlainText("\n\n".join(
+            "\n".join(f"{book.title} ({book.page_count})\n    {book.local_path}" for book in group)
+            for group in groups
+        ) or tr("重複候補はありません。"))
+        layout.addWidget(report)
+        buttons = QDialogButtonBox(QDialogButtonBox.Close)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        dialog.resize(640, 400)
+        dialog.exec()
+        dialog.deleteLater()
+
     def reload_books(self) -> None:
+        self._cancel_open()
         self._remember_visible_selection()
         books = self.library.books.list_books()
         book_ids = {book.id for book in books}
@@ -807,10 +865,48 @@ class BookshelfWindow(QMainWindow):
         if self._discovery_current_id not in book_ids:
             self._discovery_current_id = None
         self._book_snapshot = [(book, self.library.reading_states.get(book.id)) for book in books]
+        self._availability = {book.id: Availability.CHECKING for book in books}
+        self._scan_generation = self._scan.replace(books)
+        self._unchecked = set(self._availability)
+        if books:
+            self._scan_timer.start()
+        else:
+            self._scan_timer.stop()
         self._refresh_book_icon_cache(books)
         self.library_location_label.setText(library_location_label(self.library.paths))
         self._refresh_book_view()
         self.status_label.clear()
+
+    def _apply_availability(self) -> None:
+        generation, results = self._scan.take()
+        if generation != self._scan_generation:
+            return
+        for book_id, result in results.items():
+            if book_id in self._unchecked:
+                self._set_availability(book_id, result)
+
+    def _set_availability(self, book_id: str, result: Availability) -> None:
+        self._unchecked.discard(book_id)
+        if not self._unchecked:
+            self._scan_timer.stop()
+        self._availability[book_id] = result
+        item = self._visible_items.get(book_id)
+        if item is not None:
+            self._decorate_availability(item, result)
+
+    @staticmethod
+    def _decorate_availability(item: QListWidgetItem, result: Availability) -> None:
+        label, tooltip = item.data(Qt.UserRole + 1)
+        message = {
+            Availability.CHECKING: tr("確認中"),
+            Availability.MISSING: tr("保存先なし"),
+            Availability.INACCESSIBLE: tr("アクセス不可"),
+        }.get(result)
+        if message:
+            label = label.rsplit("\n", 1)[0] + "\n" + message
+            tooltip = f"{tooltip}\n{message}"
+        item.setText(label)
+        item.setToolTip(tooltip)
 
     def _refresh_book_icon_cache(self, books: list[Book]) -> None:
         book_ids = {book.id for book in books}
@@ -916,10 +1012,13 @@ class BookshelfWindow(QMainWindow):
         self._updating_book_view = True
         signals_were_blocked = self.list_widget.blockSignals(True)
         try:
+            self._visible_items.clear()
             self.list_widget.clear()
             for book, state in entries:
-                item = QListWidgetItem(bookshelf_grid_label(book, state))
-                item.setToolTip(bookshelf_label(book, state))
+                item = QListWidgetItem()
+                item.setData(Qt.UserRole + 1, (bookshelf_grid_label(book, state), bookshelf_label(book, state)))
+                self._visible_items[book.id] = item
+                self._decorate_availability(item, self._availability[book.id])
                 item.setTextAlignment(Qt.AlignHCenter | Qt.AlignTop)
                 item.setSizeHint(QSize(190, 292))
                 icon = self._book_icon_cache.get(book.id)
@@ -1372,6 +1471,12 @@ class BookshelfWindow(QMainWindow):
         read_action = QAction(tr("読む"), menu)
         read_action.triggered.connect(lambda: self.open_book(clicked_id))
         menu.addAction(read_action)
+        if len(target_ids) == 1 and self._availability.get(clicked_id) == Availability.MISSING:
+            book = self.library.books.get(clicked_id)
+            if book is not None and external_image(book, self.library.paths.library_dir):
+                relink = menu.addAction(tr("保存先を選び直す…"))
+                relink.setEnabled(not self.register_running and self.active_reader is None)
+                relink.triggered.connect(lambda: self.relink_book(book))
         status_menu = menu.addMenu(tr("進捗を変更"))
         status_menu.setEnabled(not self.register_running and self.active_reader is None)
         completed_action = QAction(tr("読了にする"), status_menu)
@@ -1387,6 +1492,41 @@ class BookshelfWindow(QMainWindow):
         delete_action.triggered.connect(lambda: self.delete_books(target_ids))
         menu.addAction(delete_action)
         return menu
+
+    def relink_book(self, book: Book) -> None:
+        if self.register_running or self.active_reader is not None:
+            return
+        self._cancel_open()
+        title = tr("保存先を選び直す…")
+        if book.file_kind == "folder":
+            selected = QFileDialog.getExistingDirectory(self, title)
+        else:
+            selected, _ = QFileDialog.getOpenFileName(self, title)
+        if not selected:
+            return
+        try:
+            preview = preview_relink(self.library, book, Path(selected))
+            message = QMessageBox(self)
+            message.setWindowTitle(title)
+            message.setTextFormat(Qt.PlainText)
+            message.setIcon(QMessageBox.Warning)
+            message.setText(tr("「{title}」の保存先を変更しますか？", title=book.title))
+            message.setInformativeText("\n".join((
+                tr("変更前: {path}", path=book.local_path),
+                tr("変更後: {path}", path=preview.candidate.local_path),
+                tr("{pages}ページ・しおり{marks}件", pages=book.page_count, marks=len(preview.bookmarks)),
+                tr("読書位置としおりはページ番号で維持します。内容や順序の一致は確認できません。"),
+            )))
+            message.setStandardButtons(QMessageBox.Yes | QMessageBox.Cancel)
+            message.setDefaultButton(QMessageBox.Cancel)
+            if message.exec() != QMessageBox.Yes:
+                return
+            apply_relink(self.library, preview)
+        except (OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
+            self.status_label.setText(tr("保存先の変更に失敗しました: {error}", error=exc))
+            return
+        self.reload_books()
+        self.status_label.setText(tr("保存先を変更しました。"))
 
     def delete_selected_book(self) -> None:
         self.delete_books(self.selected_book_ids())
@@ -1497,6 +1637,7 @@ class BookshelfWindow(QMainWindow):
 
     def open_quality_demo(self) -> None:
         """Open the bundled quality gallery without creating a library book."""
+        self._cancel_open()
         try:
             pages = quality_demo_pages()
         except OSError as exc:
@@ -1519,10 +1660,11 @@ class BookshelfWindow(QMainWindow):
             self.status_label.setText(tr("画質比較デモを開けません: {error}", error=exc))
             return
 
-        hint = QLabel(tr("画質比較デモ: ←/→でページ送り、Oで原画比較。"), window.statusBar())
+        hint = QLabel(window.statusBar())
         hint.setObjectName("qualityDemoHint")
+        window.refresh_shortcut_hints()
         hint.setStyleSheet("color: #aaaaaa; padding: 0 6px;")
-        hint.setToolTip(tr("3枚の画像でページ送りとOキーの原画比較を試せます。"))
+        hint.setToolTip(tr("3枚の画像でページ送りと原画比較を試せます。"))
         window.statusBar().addPermanentWidget(hint)
         # Keep the status bar quiet after the first-use cue; the bookshelf
         # button tooltip and the reader's center controls remain discoverable.
@@ -1533,11 +1675,44 @@ class BookshelfWindow(QMainWindow):
         self._show_reader(window, tr("画質比較デモ"))
 
     def open_book(self, book_id: str, fullscreen: bool = False) -> None:
+        self._cancel_open()
         book = self.library.books.get(book_id)
         if book is None:
             self.status_label.setText(tr("本が見つかりません。"))
             return
+        self._pending_open = (book, fullscreen, time.monotonic() + 10)
+        self._open_scan.replace([book])
+        self.status_label.setText(tr("確認中"))
+        self._open_timer.start()
+
+    def _cancel_open(self) -> None:
+        self._open_timer.stop()
+        self._pending_open = None
+        self._open_scan.replace([])
+
+    def _finish_open_check(self) -> None:
+        if self._pending_open is None:
+            return
+        book, fullscreen, deadline = self._pending_open
+        _, results = self._open_scan.take()
+        result = results.get(book.id)
+        if result is None and time.monotonic() < deadline:
+            return
+        self._cancel_open()
+        self.status_label.clear()
+        if self.library.books.get(book.id) != book:
+            self.reload_books()
+            return
         source = Path(book.local_path)
+        if result is None:
+            result = Availability.INACCESSIBLE
+        self._set_availability(book.id, result)
+        if result != Availability.AVAILABLE:
+            self.status_label.setText(
+                tr("保存先が見つかりません: {source}", source=source)
+                if result == Availability.MISSING else tr("保存先にアクセスできません: {source}", source=source)
+            )
+            return
         try:
             pages, cleanup_dir = open_pages_for_viewer(source)
         except Exception as exc:
@@ -1583,6 +1758,11 @@ class BookshelfWindow(QMainWindow):
             initial_quality_preset=initial_quality_preset,
         )
         self._show_reader(window, book.title, fullscreen=fullscreen)
+        if state and state.spread_mode == "single" and window.vertical_reader is not None:
+            fraction = self.library.reading_states.vertical_fraction(book.id)
+            if fraction is not None and 0 <= state.page_index < len(pages):
+                window.select_page_layout("vertical")
+                window.vertical_reader.jump(state.page_index, fraction)
 
     def open_next_book_from_window(self, current_book_id: str, window: SpreadWindow) -> None:
         next_book = next_book_after_reading(current_book_id, self.library.books.list_books())
@@ -1617,7 +1797,8 @@ class BookshelfWindow(QMainWindow):
             self.activateWindow()
 
     def save_reading_state(self, book_id: str, window: SpreadWindow) -> None:
-        self.library.reading_states.save(reading_state_from_window(book_id, window))
+        fraction = window.vertical_reader.reading_fraction() if window.page_layout_mode == "vertical" else None
+        self.library.reading_states.save(reading_state_from_window(book_id, window), vertical_fraction=fraction)
         self.library.books.record_reading_progress(book_id)
 
     def add_bookmark(self, book_id: str, page_index: int) -> bool:
@@ -1643,6 +1824,9 @@ class BookshelfWindow(QMainWindow):
     def closeEvent(self, event) -> None:
         if self.active_reader is not None:
             self.close_active_reader(return_to_bookshelf=False)
+        self._cancel_open()
+        self._scan_timer.stop()
+        self._scan_generation = self._scan.replace([])
         self.library.close()
         super().closeEvent(event)
 

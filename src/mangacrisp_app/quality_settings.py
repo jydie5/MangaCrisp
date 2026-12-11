@@ -28,7 +28,13 @@ def load_settings_file(settings_path: Path) -> dict[str, Any]:
 
 def _save_setting(path: Path, key: str, value: Any) -> None:
     path = path.expanduser()
-    settings = load_settings_file(path)
+    try:
+        with path.open(encoding="utf-8") as handle:
+            settings = json.load(handle)
+    except FileNotFoundError:
+        settings = {}
+    if not isinstance(settings, dict):
+        raise ValueError("Cannot update a non-object settings file")
     settings[key] = value
     path.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=path.parent) as staging:
@@ -37,6 +43,26 @@ def _save_setting(path: Path, key: str, value: Any) -> None:
             json.dumps(settings, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
         )
         temporary_path.replace(path)
+
+
+def load_reader_shortcuts(path: Path) -> dict[str, str]:
+    from .reader_actions import effective_bindings
+
+    value = load_settings_file(path).get("reader_shortcuts")
+    if not isinstance(value, dict):
+        return {}
+    try:
+        effective_bindings("rtl", value)
+    except ValueError:
+        return {}
+    return value
+
+
+def save_reader_shortcuts(path: Path, overrides: dict[str, str]) -> None:
+    from .reader_actions import effective_bindings
+
+    effective_bindings("rtl", overrides)
+    _save_setting(path, "reader_shortcuts", overrides)
 
 
 def load_page_turn_mode(settings_path: Path | None) -> str:
