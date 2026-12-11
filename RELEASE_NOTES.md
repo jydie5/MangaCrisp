@@ -1,3 +1,9 @@
+# Windows Preview 0.7.1b0.8 — Page turns / ページ送り (2026-12-11)
+
+Four page-turn effects via P and a three-page Image Quality Demo on the bookshelf.
+本棚の画質比較デモと、読書設定（P）から選べる4種類のページ送りを追加しました。
+[Release notes / 検証範囲](docs/releases/windows-preview-0.7.1b0.8.md)
+
 # macOS Beta 0.7.1b0.6 — page turns and image-quality demo (2026-12-02)
 
 The accepted Apple Silicon Mac release is anchored at source `4ac7a0b`. It adds
