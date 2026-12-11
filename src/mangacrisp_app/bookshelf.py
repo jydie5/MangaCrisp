@@ -36,6 +36,7 @@ from mangacrisp_app.page_provider import (
     open_pages_for_viewer,
 )
 from mangacrisp_app.platform import open_directory
+from mangacrisp_app.relink import apply_relink, external_image, preview_relink
 from mangacrisp_app.viewer import (
     DEFAULT_FORWARD_PREFETCH_COUNT,
     DEFAULT_PREVIOUS_PREFETCH_COUNT,
@@ -1429,6 +1430,12 @@ class BookshelfWindow(QMainWindow):
         read_action = QAction(tr("読む"), menu)
         read_action.triggered.connect(lambda: self.open_book(clicked_id))
         menu.addAction(read_action)
+        if len(target_ids) == 1 and self._availability.get(clicked_id) == Availability.MISSING:
+            book = self.library.books.get(clicked_id)
+            if book is not None and external_image(book, self.library.paths.library_dir):
+                relink = menu.addAction(tr("保存先を選び直す…"))
+                relink.setEnabled(not self.register_running and self.active_reader is None)
+                relink.triggered.connect(lambda: self.relink_book(book))
         status_menu = menu.addMenu(tr("進捗を変更"))
         status_menu.setEnabled(not self.register_running and self.active_reader is None)
         completed_action = QAction(tr("読了にする"), status_menu)
@@ -1444,6 +1451,41 @@ class BookshelfWindow(QMainWindow):
         delete_action.triggered.connect(lambda: self.delete_books(target_ids))
         menu.addAction(delete_action)
         return menu
+
+    def relink_book(self, book: Book) -> None:
+        if self.register_running or self.active_reader is not None:
+            return
+        self._cancel_open()
+        title = tr("保存先を選び直す…")
+        if book.file_kind == "folder":
+            selected = QFileDialog.getExistingDirectory(self, title)
+        else:
+            selected, _ = QFileDialog.getOpenFileName(self, title)
+        if not selected:
+            return
+        try:
+            preview = preview_relink(self.library, book, Path(selected))
+            message = QMessageBox(self)
+            message.setWindowTitle(title)
+            message.setTextFormat(Qt.PlainText)
+            message.setIcon(QMessageBox.Warning)
+            message.setText(tr("「{title}」の保存先を変更しますか？", title=book.title))
+            message.setInformativeText("\n".join((
+                tr("変更前: {path}", path=book.local_path),
+                tr("変更後: {path}", path=preview.candidate.local_path),
+                tr("{pages}ページ・しおり{marks}件", pages=book.page_count, marks=len(preview.bookmarks)),
+                tr("読書位置としおりはページ番号で維持します。内容や順序の一致は確認できません。"),
+            )))
+            message.setStandardButtons(QMessageBox.Yes | QMessageBox.Cancel)
+            message.setDefaultButton(QMessageBox.Cancel)
+            if message.exec() != QMessageBox.Yes:
+                return
+            apply_relink(self.library, preview)
+        except (OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
+            self.status_label.setText(tr("保存先の変更に失敗しました: {error}", error=exc))
+            return
+        self.reload_books()
+        self.status_label.setText(tr("保存先を変更しました。"))
 
     def delete_selected_book(self) -> None:
         self.delete_books(self.selected_book_ids())
