@@ -98,6 +98,8 @@ ENGLISH_TRANSLATIONS = {
     "本棚から削除: 確認後、MangaCrisp管理フォルダを削除。元ZIP/RARは残す": "Remove: delete MangaCrisp's managed copy after confirmation; keep the source archive",
     "保存先を開く: ファイル管理画面でMangaCrisp Libraryを表示": "Open Library: reveal the managed library in the file manager",
     "?: このヘルプを表示": "?: show this help",
+    "縦読み": "Vertical",
+    "縦読み / ホイールまたはドラッグで移動": "Vertical / Wheel or drag to scroll",
     "H / ?: このヘルプを表示": "H / ?: show this help",
     "画面左右クリック: 次へ/前へ（読書方向に連動）": "Click screen edges: next/previous (follows reading direction)",
     "Shift+画面左右クリック: 1ページ進む/戻す": "Shift+click screen edges: move forward/back one page",

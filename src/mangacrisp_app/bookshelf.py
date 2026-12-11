@@ -213,7 +213,7 @@ def reading_state_from_window(book_id: str, window: SpreadWindow) -> ReadingStat
     return ReadingState(
         book_id=book_id,
         page_index=window.index,
-        spread_mode=window.page_layout_mode,
+        spread_mode="single" if window.page_layout_mode == "vertical" else window.page_layout_mode,
         reading_direction=window.reading_direction,
         cover_single=window.cover_single,
         fit_mode="page",
