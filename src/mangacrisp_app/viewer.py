@@ -1232,7 +1232,7 @@ class SpreadWindow(QMainWindow):
                 zoom = self.image_size(self.index)[0] / max(1, area.viewport().width() * area.devicePixelRatioF())
             elif mode in {"width", "fit"}:
                 zoom = 1.0
-            area.set_zoom(zoom)
+            area.set_zoom(zoom, mode=mode)
             return
         zoom = max(0.01, float(zoom))
         if normal_range:
@@ -3118,6 +3118,8 @@ class SpreadWindow(QMainWindow):
             self.sync_page_jump_spin(current_page)
 
     def is_at_end(self) -> bool:
+        if self.page_layout_mode == "vertical":
+            return self.vertical_reader._at_end
         visible_indexes = self.visible_page_indexes()
         return bool(visible_indexes and visible_indexes[-1] >= len(self.pages) - 1)
 
