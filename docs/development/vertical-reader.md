@@ -43,3 +43,14 @@ of navigation and recycling, not a realistic GPU or cold-storage workload.
 メモリ使用量を移動ごとに記録します。実書籍1万枚を読み込む試験ではありません。
 終了時は描画を最長5秒待ち、最後のページが空白のままなら失敗します。
 電力、低メモリ端末、実GPU、スクロールの見た目は別途検証してください。
+
+Windows x64, 2026-12-12, source 5f05f49, 600 seconds: 3,137/3,137 samples
+had a nonempty current page. Sample maxima: 4 labels, 0 pending displays
+at sample time, 128 MiB display cache, 210 MiB process RSS (173 MiB at the
+last sample). This does not prove absence of leaks or visual correctness.
+The automated reader subset also passed 73 tests at each offscreen Qt scale
+factor of 1.25, 1.5 and 2.0; this is not a monitor or input-device check.
+
+Windowsの10分測定では全3,137回で表示中の画像が空でないことを確認。
+表示枠は最大4枚、表示キャッシュ最大128 MiB、プロセスメモリ最大210 MiB、
+末尾173 MiB。メモリリークの不存在や絵柄の正しさを保証する結果ではありません。
