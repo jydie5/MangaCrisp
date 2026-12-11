@@ -65,7 +65,36 @@ def test_scroll_anchor_resize_zoom_and_original(reader):
     assert after.fraction == pytest.approx(before.fraction, abs=0.003)
     reader.jump_to_page(12)
     assert reader.index == 11
+    assert not reader.is_at_end()
+    bar.setValue(bar.maximum())
     assert reader.is_at_end()
+
+
+def test_drag_wheel_overlay_and_comparison(reader, qapp):
+    from PySide6.QtCore import QPoint, QPointF
+    from PySide6.QtGui import QWheelEvent
+
+    area = reader.vertical_reader
+    view = area.viewport()
+    center = view.rect().center()
+    bar = area.verticalScrollBar()
+    QTest.mousePress(view, Qt.LeftButton, pos=center)
+    QTest.mouseMove(view, center - QPoint(0, 60))
+    QTest.mouseRelease(view, Qt.LeftButton, pos=center - QPoint(0, 60))
+    assert bar.value() == 60 and not reader.reading_info_visible
+    wheel = QWheelEvent(QPointF(center), QPointF(view.mapToGlobal(center)), QPoint(), QPoint(0, 120),
+                        Qt.NoButton, Qt.ControlModifier, Qt.ScrollUpdate, False)
+    qapp.sendEvent(view, wheel)
+    assert area.zoom > 1
+    assert reader.zoom_mode_combo.currentData() == "custom"
+    QTest.mouseClick(view, Qt.LeftButton, pos=center)
+    assert reader.reading_info_visible
+    reader.dismiss_reading_overlay()
+    reader.invoke_reader_action("width")
+    assert area.zoom == 1.0
+    assert reader.zoom_mode_combo.currentData() == "width"
+    reader.select_page_layout("spread")
+    assert reader.viewport.isVisible() and not area.isVisible()
 
 
 def test_scroll_inside_page_does_not_request_decodes(reader):

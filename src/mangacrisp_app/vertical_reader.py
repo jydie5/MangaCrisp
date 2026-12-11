@@ -19,6 +19,7 @@ class VerticalReader(QAbstractScrollArea):
         self._press = None
         self._dragging = False
         self._jump = None
+        self._at_end = False
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(self.refresh)
@@ -35,11 +36,12 @@ class VerticalReader(QAbstractScrollArea):
             # particular, never stat, decode or queue corrections per pixel.
             view = self.viewport()
             y = self.verticalScrollBar().value()
-            if (self.labels and self.geometry_model.requests(y, view.height()) == self.wanted
+            if (view.height() > 0 and self.labels and self.geometry_model.requests(y, view.height()) == self.wanted
                     and list(self.geometry_model.visible(y, view.height())) == self.visible):
                 left = max(0, (view.width() - self.geometry_model.width) // 2) - self.horizontalScrollBar().value()
                 for i, label in self.labels.items():
                     label.move(left, self.geometry_model.bounds(i)[0] - y)
+                self._update_end()
                 return
             self.refresh()
 
@@ -51,8 +53,18 @@ class VerticalReader(QAbstractScrollArea):
         self._jump = index
         self.refresh()
 
-    def set_zoom(self, zoom, anchor_y=0):
+    def _update_end(self):
+        at_end = self.verticalScrollBar().value() + self.viewport().height() >= self.geometry_model.height
+        if self._at_end != at_end:
+            self._at_end = at_end
+            self.reader.update_next_book_action()
+
+    def set_zoom(self, zoom, anchor_y=0, mode="custom"):
         self.zoom = min(4.0, max(0.25, zoom))
+        combo = self.reader.zoom_mode_combo
+        blocked = combo.blockSignals(True)
+        combo.setCurrentIndex(combo.findData(mode))
+        combo.blockSignals(blocked)
         self.refresh(anchor_y)
 
     def wheelEvent(self, event):
@@ -172,6 +184,7 @@ class VerticalReader(QAbstractScrollArea):
             label.show()
             host.render_label(label, index, high_quality=True)
         self.apply_ready()
+        self._update_end()
         if host.index != visible[0]:
             host.index = visible[0]
             host.notify_page_changed()
