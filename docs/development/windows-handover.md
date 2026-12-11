@@ -1,6 +1,19 @@
 # Windows development handover
 
-For the next Windows package, start with the [Windows candidate and native acceptance steps (日本語)](page-turn-platform-handover.ja.md#windows). The [Mac release notes](../releases/macos-beta-0.7.1b0.6.md) include screenshots and the accepted Mac results.
+## Windows Preview b0.8 (2026-12-11)
+
+[Published ZIP and provenance](../releases/windows-preview-0.7.1b0.8.md):
+Windows x64, main 5922c96. Local suite: 452 passed, 9 skipped, 12 subtests passed.
+Distribution audit, isolated ZIP startup and native bookshelf startup passed.
+The downloaded release matched the CI SHA-256. Removed the duplicate verification
+ZIP and checksum (110,279,250 bytes); retained the pending visual-check profile
+and candidate plus the previous installation for rollback. The updated installed
+app passed isolated startup after cleanup.
+
+Still unverified: [visual acceptance checklist](page-turn-platform-handover.ja.md#windows)
+(all effects, rapid navigation, original comparison, directions, fullscreen,
+DPI and GPU demo), separate account and Intel/AMD evidence. Do not infer
+Windows visual acceptance from the Mac results.
 
 This document is the starting point for continuing MangaCrisp on a Windows PC.
 The Windows version must preserve the completed macOS product behavior rather

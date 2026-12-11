@@ -2,6 +2,11 @@
 
 この文書は、公開後の機能追加と修正をユーザー価値単位で管理します。実装中の詳細はGitHub IssueとDraft Pull Requestで追跡します。
 
+## 2026-12-11 Windows Preview b0.8
+
+[Windows b0.8](docs/releases/windows-preview-0.7.1b0.8.md)にページ送り4種と画質比較デモを収録。
+高DPI・滑らかさの目視確認は未完了。連続縦読みは別タスクです。
+
 ## 2026-10-23の見直し（実装を順次開始）
 
 [現行実装・競合比較・残タスク28件・PR単位の計画](docs/product/development-plan-2026-10-23.ja.md)を追加しました。

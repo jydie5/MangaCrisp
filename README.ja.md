@@ -72,17 +72,15 @@ MangaCrispは個人で開発している、MIT Licenseの無料ソフトウェ�
 
 ### Windows開発プレビュー
 
-**[Windows 10/11 x64 Preview 0.7.1b0.7をダウンロード](https://github.com/jydie5/MangaCrisp/releases/download/windows-preview-0.7.1b0.7/MangaCrisp-0.7.1b0-windows-x64-portable-preview.zip)**
+**[Windows 10/11 x64 Preview 0.7.1b0.8をダウンロード](https://github.com/jydie5/MangaCrisp/releases/download/windows-preview-0.7.1b0.8/MangaCrisp-0.7.1b0-windows-x64-portable-preview.zip)**
 
-読了状態フィルターと一括変更、同じ本棚の読書記録バックアップ、しおりラベル／メモ編集、
-再登録時の履歴保護を追加しました。本棚検索・ページジャンプ・ズーム／パン・遅延ページ一覧も含みます。
-利用者のWindows実機確認で統合候補を受け入れ済みです。ネイティブCIでソーステスト・ビルド・
-配布監査・展開後起動を検証した成果物を、ローカルで再コンパイルせず配布しています。
+本棚の「画質比較デモ」と、`P`で選べる横スライド・紙めくり・フェード・即時切替を追加しました。
+配布監査と展開後の起動確認は合格。滑らかさと高DPI操作の目視確認は未完了です。
 
 未署名のポータブルZIPで、Python、uv、CUDA、インストーラーは不要です。
 固定したZig版Real-CUGANと7-Zipを同梱します。Intel/AMD実GPUのエンジン一致証跡と
 別クリーンアカウントの検証は正式版までの残項目です。
-[リリースノート](docs/releases/windows-preview-0.7.1b0.7.md)と
+[リリースノート](docs/releases/windows-preview-0.7.1b0.8.md)と
 [Windows導入手順](INSTALL.windows.ja.md)を参照してください。
 
 ### Linux（Ubuntu）プレビュー
@@ -329,7 +327,7 @@ PDF描画キャッシュとAI補正キャッシュは破棄可能です。それ
 - RAR形式によってはmacOS側の展開機能との相性で開けない場合があります。
 - 自動アップデートは未実装です。新しいZIPをReleasesから取得してください。
 
-## 読書記録（Windows Preview 0.7.1b0.7）
+## 読書記録（Windows Preview 0.7.1b0.8）
 
 Windows previewでは、本棚を「未読・読書中・読了」で絞り込めます。
 選択した本をまとめて「読了にする」「未読に戻す」操作も利用できます。
@@ -348,7 +346,7 @@ Windows previewでは、本棚を「未読・読書中・読了」で絞り込�
 復元の仕様と各OSの確認項目は
 [開発引き継ぎ](docs/development/reading-records-handover.md)を参照してください。
 キー処理・ボタンのキー表示・ヘルプの定義も共通モジュールへ整理します。
-キー割当の編集UIは今回含めません。これらは上記のmacOS b0.6とWindows b0.7へ収録済みです。
+キー割当の編集UIは今回含めません。これらは上記のmacOS b0.6とWindows b0.8へ収録済みです。
 Linux b0.4の配布物にはまだ含みません。
 
 ## ソースコードから起動する
@@ -357,7 +355,7 @@ Linux b0.4の配布物にはまだ含みません。
 
 ### 現在のsourceとmacOSベータの状態
 
-以下はmacOS Beta 0.7.1b0.6とWindows Preview 0.7.1b0.7に含まれます。
+以下はmacOS Beta 0.7.1b0.6とWindows Preview 0.7.1b0.8に含まれます。
 Linuxの配布物は従来版のままです。Linux実機確認と次の公開手順は
 [Linux引継ぎ書](docs/development/linux-handover.ja.md)を参照してください。
 
