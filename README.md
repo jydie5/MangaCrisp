@@ -19,9 +19,9 @@ of the original RAIV project and now follows its own product direction.
 
 ![On-demand translucent reading controls with shortcut badges](docs/images/reader-controls.png)
 
-![macOS b0.6 quality-demo bookshelf](docs/images/quality-demo-bookshelf-macos.png)
+![macOS quality-demo bookshelf](docs/images/quality-demo-bookshelf-macos.png)
 
-![macOS b0.6 quality-demo reader](docs/images/quality-demo-macos.png)
+![macOS quality-demo reader](docs/images/quality-demo-macos.png)
 
 ![Lazy page overview opened from the reader](docs/images/page-overview.png)
 
@@ -58,15 +58,9 @@ Trust only funding links published in this repository.
 
 The standalone build does not require Python, uv, or Terminal.
 
-### [Download MangaCrisp for macOS (Apple Silicon) — Beta 0.7.1b0.6](https://github.com/jydie5/MangaCrisp/releases/download/macos-beta-0.7.1b0.6/MangaCrisp-v0.7.1b0.6-macos-apple-silicon-standalone.zip)
+### [Download MangaCrisp for macOS (Apple Silicon) — Beta 0.7.1b0.7](https://github.com/jydie5/MangaCrisp/releases/download/macos-beta-0.7.1b0.7/MangaCrisp-v0.7.1b0.7-macos-apple-silicon-standalone.zip)
 
-This macOS beta adds selectable page-turn effects (slide, paper curl, fade, or
-instant), a built-in Image Quality Demo with clean bundled originals, and
-visible-first correction/cache handling that avoids an empty cold frame. The
-earlier reading-status, record-backup, bookmark, search, zoom/pan, and lazy
-page-overview features remain included. The accepted Mac app is anchored at
-source `4ac7a0b`; see the [release notes](docs/releases/macos-beta-0.7.1b0.6.md)
-for the exact validation scope.
+Open **Reading Settings** (default `P`) and choose **Vertical** to scroll with a trackpad, wheel or drag. Reopen the book to resume where you left off within the page. Spread is still the default. You can also edit 13 reader shortcuts, check book locations, review possible duplicates and reconnect missing external images or folders. [Mac release notes](docs/releases/macos-beta-0.7.1b0.7.md)
 
 1. Download the standalone ZIP from the link above.
 2. Unzip it and move `MangaCrisp.app` to Applications.
@@ -372,9 +366,9 @@ reading positions are preserved.
   backend.
 - Updates are manual; download a newer build from Releases.
 
-## Reading records (Windows Preview 0.7.1b0.9)
+## Reading records on macOS and Windows
 
-The Windows preview adds **Unread / Reading / Completed** filters and bulk
+The bookshelf offers **Unread / Reading / Completed** filters and bulk
 **Mark completed / Mark unread** actions. Completion is manual and survives a
 reread. Mark unread returns to the first page while keeping bookmarks and
 per-book display settings.
@@ -391,16 +385,15 @@ without moving the bookmark. Cancel keeps the original. Backup restore preserves
 existing bookmark labels/notes and adds missing bookmarked pages only.
 
 See the [development handover](docs/development/reading-records-handover.md)
-for restore behavior and native acceptance checks. The reader's built-in action
-registry also brings key dispatch, control badges and help into a common module;
-Windows b0.9 also supports custom key assignments. These reading-record changes
-ship in the macOS b0.6 and Windows b0.9 downloads above; Linux b0.4 still predates them.
+for restore behavior and native acceptance checks. In macOS b0.7 and Windows
+b0.9, changes to [reader shortcuts](docs/development/reader-shortcuts.md)
+also update the on-screen controls and help.
 
 ## Build from source
 
 ### Current source and platform release status
 
-The following features are in macOS Beta 0.7.1b0.6 and Windows Preview
+The following features are in macOS Beta 0.7.1b0.7 and Windows Preview
 0.7.1b0.9. The Linux download above is unchanged; its native verification and
 next release are tracked in the [Linux handover](docs/development/linux-handover.md).
 
@@ -417,6 +410,13 @@ next release are tracked in the [Linux handover](docs/development/linux-handover
 - **F08 — Page overview:** `T` requests visible thumbnails only; it does not
   create source PNGs, extract the whole archive, or run AI correction. The
   thumbnail-image LRU is 16 MiB and offscreen icons are released.
+- **F17 — Bookshelf recovery:** Recheck missing book locations, list duplicate
+  candidates, and relink missing external image or image-folder sources after
+  confirmation. Suggestions do not merge or delete books automatically.
+- **F19 — Vertical reading:** Opt in from Reading Settings to scroll with a
+  wheel, trackpad or drag and resume the local position within a page.
+- **F20 — Reader shortcuts:** Edit or restore the 13 reader command assignments
+  from the shortcut settings panel. Sequential capture keys are separate.
 - **F13 / #72 — EPUB Stage A (unmerged):** The separate metadata-probe PR is
   excluded from main and this release. EPUB reading remains unsupported.
   See the [EPUB Stage A handover](docs/development/epub-probe-handover.md).

@@ -1,3 +1,13 @@
+# macOS Beta 0.7.1b0.7 — Vertical reading / 縦読み (2026-12-19)
+
+Select Vertical in Reading Settings to scroll continuously and resume within a page.
+You can now edit 13 reader shortcuts, find possible duplicates and reconnect missing external images or folders.
+This Apple Silicon beta uses an ad-hoc signature. Apple notarization and manual UI review were skipped.
+
+読書設定の「縦読み」で連続スクロールとページ途中からの再開に対応しました。
+読書ショートカット13項目の変更、重複候補の確認、移動した外部画像・画像フォルダーの再接続もできます。
+Apple Silicon向けのアドホック署名版です。今回は自動テストで検証しました。[Mac release notes / 配布と検証の詳細](docs/releases/macos-beta-0.7.1b0.7.md)
+
 # Windows Preview 0.7.1b0.9 — Vertical reading / 縦読み (2026-12-12)
 
 Continuous scrolling with local resume, 13 configurable reader commands and

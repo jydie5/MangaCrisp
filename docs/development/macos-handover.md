@@ -7,7 +7,35 @@ the Windows work merged through PR #27. The receiving Mac must continue from
 the current `origin/main`; it must not restore an older macOS checkout over the
 shared files.
 
-## Current Mac release checkpoint (2026-12-02)
+## Current Mac release checkpoint (2026-12-19)
+
+[Apple Silicon Beta 0.7.1b0.7](../releases/macos-beta-0.7.1b0.7.md) uses
+`main` commit `a7012e93f`, including the shared reader changes shipped in Windows
+Preview b0.9. The release includes vertical scrolling, local within-page resume,
+13 configurable reader commands, duplicate suggestions and external image
+relinking. Spread is the default. EPUB work is on a separate branch.
+
+The automated suite passed 504 tests and 12 subtests with 8 other-platform
+skips. Six focus-sensitive checks failed in the first Cocoa run. After checking
+window activation, we reran the same unmodified subset separately on Cocoa.
+All 108 tests and 7 subtests passed. A 120-second synthetic workload sampled
+665 nonempty current pages in 665 jumps with AI disabled. A separate Qt
+offscreen run processed six images with Real-CUGAN and preserved the page and
+offset across original comparison. These checks did not measure display cadence.
+
+The standalone ZIP passed the pinned engine, license, contents and signature
+checks. The extracted and installed apps opened an isolated shelf, a color PDF
+and a CBZ, and generated three 2× corrections. Automated verification only.
+The app uses an ad-hoc signature and lacks Apple notarization. Gatekeeper
+rejected the assessment. [First launch instructions](../../INSTALL.md#if-macos-blocks-the-app)
+
+After publication, we downloaded the [ZIP and checksum](https://github.com/jydie5/MangaCrisp/releases/tag/macos-beta-0.7.1b0.7)
+and matched both files byte-for-byte against the local release. We removed the
+previous app, temporary builds, ZIP copies, QA data and disposable environment.
+Available space increased by approximately 795 MB. The installed app passed
+strict signature verification and `--smoke-test` again after cleanup.
+
+## Previous published checkpoint (2026-12-02)
 
 macOS Beta `0.7.1b0.6` is the accepted Apple Silicon Mac release. The exact
 app source used for acceptance is `4ac7a0b`; the public tag is

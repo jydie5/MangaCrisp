@@ -10,9 +10,9 @@
 
 ![中央クリックで開く半透明の読書操作パネル](docs/images/ja/reader-controls.png)
 
-![macOS b0.6の画質比較デモ本棚](docs/images/quality-demo-bookshelf-macos.png)
+![macOSの画質比較デモ本棚](docs/images/quality-demo-bookshelf-macos.png)
 
-![macOS b0.6の画質比較デモ読書画面](docs/images/quality-demo-macos.png)
+![macOSの画質比較デモ読書画面](docs/images/quality-demo-macos.png)
 
 ![読書画面から開く遅延生成のページ一覧](docs/images/ja/page-overview.png)
 
@@ -51,13 +51,12 @@ MangaCrispは個人で開発している、MIT Licenseの無料ソフトウェ�
 
 一般ユーザーにPython、uv、ターミナル操作は不要です。
 
-### [MangaCrisp macOS版（Apple Silicon）Beta 0.7.1b0.6をダウンロード](https://github.com/jydie5/MangaCrisp/releases/download/macos-beta-0.7.1b0.6/MangaCrisp-v0.7.1b0.6-macos-apple-silicon-standalone.zip)
+### [MangaCrisp macOS版（Apple Silicon）Beta 0.7.1b0.7をダウンロード](https://github.com/jydie5/MangaCrisp/releases/download/macos-beta-0.7.1b0.7/MangaCrisp-v0.7.1b0.7-macos-apple-silicon-standalone.zip)
 
-ページ送りを横スライド・紙めくり・フェード・即時切替から選べるようにし、本棚から
-再配布可能な原画だけを使う「画質比較デモ」を開けるようにしました。表示中のページを
-優先する補正・キャッシュで、補正待ちの空フレームを避けます。読了状態、読書記録バックアップ、
-しおり、検索、ズーム／パン、遅延ページ一覧も含みます。受入済みMacアプリのソース来歴は
-`4ac7a0b`です。[リリース文書](docs/releases/macos-beta-0.7.1b0.6.md)を参照してください。
+**読書設定**（初期キー `P`）で**縦読み**を選ぶと、トラックパッドやホイール、ドラッグで
+スクロールできます。本を開き直すとページの途中から再開します。初期設定は見開きです。
+読書ショートカット13項目の変更、本棚の保存場所の再確認、重複候補の一覧表示、
+移動した外部画像や画像フォルダーの再接続にも対応しました。[Mac版のリリース詳細](docs/releases/macos-beta-0.7.1b0.7.md)
 
 1. 上のリンクからstandalone ZIPをダウンロードします。
 2. ZIPをダブルクリックして展開します。
@@ -330,9 +329,9 @@ PDF描画キャッシュとAI補正キャッシュは破棄可能です。それ
 - RAR形式によってはmacOS側の展開機能との相性で開けない場合があります。
 - 自動アップデートは未実装です。新しいZIPをReleasesから取得してください。
 
-## 読書記録（Windows Preview 0.7.1b0.9）
+## 読書記録（macOS・Windows）
 
-Windows previewでは、本棚を「未読・読書中・読了」で絞り込めます。
+本棚を「未読・読書中・読了」で絞り込めます。
 選択した本をまとめて「読了にする」「未読に戻す」操作も利用できます。
 読了は手動指定で、読み返しても維持します。未読に戻すと先頭ページへ戻り、
 しおりと本ごとの表示設定は残ります。
@@ -348,9 +347,7 @@ Windows previewでは、本棚を「未読・読書中・読了」で絞り込�
 
 復元の仕様と各OSの確認項目は
 [開発引き継ぎ](docs/development/reading-records-handover.md)を参照してください。
-キー処理・ボタンのキー表示・ヘルプの定義も共通モジュールへ整理します。
-Windows b0.9ではキー割当の編集にも対応しました。読書記録は上記のmacOS b0.6とWindows b0.9へ収録済みです。
-Linux b0.4の配布物にはまだ含みません。
+macOS b0.7とWindows b0.9では、[読書ショートカット](docs/development/reader-shortcuts.md)の変更が操作ボタンとヘルプにも反映されます。
 
 ## ソースコードから起動する
 
@@ -358,7 +355,7 @@ Linux b0.4の配布物にはまだ含みません。
 
 ### 現在のsourceとmacOSベータの状態
 
-以下はmacOS Beta 0.7.1b0.6とWindows Preview 0.7.1b0.9に含まれます。
+以下はmacOS Beta 0.7.1b0.7とWindows Preview 0.7.1b0.9に含まれます。
 Linuxの配布物は従来版のままです。Linux実機確認と次の公開手順は
 [Linux引継ぎ書](docs/development/linux-handover.ja.md)を参照してください。
 
@@ -368,6 +365,9 @@ Linuxの配布物は従来版のままです。Linux実機確認と次の公開�
 - **F06 — 本ごとの読書状態:** レイアウトと画質設定を本ごとに復元します。`O`の原画／補正版比較は一時的な読書操作です。
 - **F07 — ビューポート:** `+` / `-`、`0`全体、`W`幅、`1`実寸、`Ctrl`／`Meta`＋ホイール、ドラッグパンに対応します。ズーム／パンは本ごとの設定として保存しません。
 - **F08 — ページ一覧:** `T`で可視範囲だけを要求し、source PNG生成、全体展開、AI補正を起こしません。thumbnail画像LRUは16MiB、画面外アイコンは解放します。
+- **F17 — 本棚の復旧:** 保存場所の再確認、重複候補の一覧、保存先を失った外部画像・画像フォルダーの再接続に対応します。候補は本を自動統合・削除しません。
+- **F19 — 縦読み:** 読書設定から有効にすると、ホイール、トラックパッド、ドラッグで移動し、ページ内の位置を再開します。
+- **F20 — 読書ショートカット:** 設定画面から13操作のキー割当を変更・既定へ復元できます。連番キャプチャのキーは別管理です。
 - **F13 / #72 — EPUB Stage A（未統合・今回未収録）:** メタデータ検査の別PRで、mainと今回の配布物には含みません。EPUBはまだ読めません。[EPUB Stage A引き継ぎ](docs/development/epub-probe-handover.md)を参照してください。
 
 ```bash
