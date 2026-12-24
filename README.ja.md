@@ -51,12 +51,9 @@ MangaCrispは個人で開発している、MIT Licenseの無料ソフトウェ�
 
 一般ユーザーにPython、uv、ターミナル操作は不要です。
 
-### [MangaCrisp macOS版（Apple Silicon）Beta 0.7.1b0.7をダウンロード](https://github.com/jydie5/MangaCrisp/releases/download/macos-beta-0.7.1b0.7/MangaCrisp-v0.7.1b0.7-macos-apple-silicon-standalone.zip)
+### [MangaCrisp macOS版（Apple Silicon）Beta 0.7.1b0.8をダウンロード](https://github.com/jydie5/MangaCrisp/releases/download/macos-beta-0.7.1b0.8/MangaCrisp-v0.7.1b0.8-macos-apple-silicon-standalone.zip)
 
-**読書設定**（初期キー `P`）で**縦読み**を選ぶと、トラックパッドやホイール、ドラッグで
-スクロールできます。本を開き直すとページの途中から再開します。初期設定は見開きです。
-読書ショートカット13項目の変更、本棚の保存場所の再確認、重複候補の一覧表示、
-移動した外部画像や画像フォルダーの再接続にも対応しました。[Mac版のリリース詳細](docs/releases/macos-beta-0.7.1b0.7.md)
+本棚の本を開いたまま終了すると、次の起動で同じページから読めます。縦読みではページ内の位置も復元します。更新後の初回は本棚です。[Mac版のリリース詳細](docs/releases/macos-beta-0.7.1b0.8.md)
 
 1. 上のリンクからstandalone ZIPをダウンロードします。
 2. ZIPをダブルクリックして展開します。
@@ -107,7 +104,7 @@ previewとして公開しており、検証済みの環境とGPU・セッショ�
 
 元の圧縮ファイルは削除しません。本棚には読書用に展開したコピーを保存します。
 
-### 起動時に読書を自動再開（ソース版）
+### 起動時に読書を自動再開（Mac版 b0.8）
 
 本棚の本を読んでいる途中でアプリを終了すると、次回は同じ本の続きから開きます。
 縦読みではページ内の位置も復元します。本棚に戻ってから終了した場合や、画質比較デモを

@@ -2,6 +2,8 @@
 
 [English](linux-handover.md)
 
+Mac版 b0.8 で追加した[起動時の自動再開の引き継ぎ](auto-resume-platform-handover.ja.md)を確認してください。Linux版での実機確認と配布は未完了です。
+
 次のLinux配布候補の取得方法と、Wayland・X11での実機確認項目は、[ページ送り・画質比較デモの引き継ぎ](page-turn-platform-handover.ja.md#linux)にまとめています。
 
 ## macOS beta 0.7.1b0.5 公開チェックポイント（2026-10-25）

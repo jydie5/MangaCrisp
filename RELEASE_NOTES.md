@@ -1,3 +1,12 @@
+# macOS Beta 0.7.1b0.8 — Resume reading on startup / 起動時に読書を自動再開 (2026-12-24)
+
+Quit with a library book open to resume it next time. To always start on the shelf,
+uncheck **… → Resume reading on startup**. The first launch after upgrading opens the shelf.
+
+読書中に終了すると、次回はその本の続きから始まります。初期設定はオンです。
+毎回本棚から始めるには「… → 起動時に読書を自動再開」のチェックを外します。
+[配布と検証 / Release details](docs/releases/macos-beta-0.7.1b0.8.md)
+
 # macOS Beta 0.7.1b0.7 — Vertical reading / 縦読み (2026-12-19)
 
 Select Vertical in Reading Settings to scroll continuously and resume within a page.

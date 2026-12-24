@@ -7,7 +7,17 @@ the Windows work merged through PR #27. The receiving Mac must continue from
 the current `origin/main`; it must not restore an older macOS checkout over the
 shared files.
 
-## Current Mac release checkpoint (2026-12-19)
+## macOS Beta 0.7.1b0.8 — [published December 24, 2026](../releases/macos-beta-0.7.1b0.8.md)
+
+App source `3331f6a` on `core/auto-resume`, based on main `3ec97f0`. The accepted app source matches the release tag on main. Mac human acceptance passed. Both published files matched the local artifacts on download. The Mac beta remains ad-hoc signed and unnotarized. Gatekeeper assessment returned 3. Prior Windows and Linux downloads are unchanged.
+
+Run the shared test suite and exercise reader quit, return to shelf, the demo, OFF and re-enable, missing sources, vertical offsets and explicit `--bookshelf` launches on each target OS. The session hint contains a library book ID only. The app consumes it before the availability check. The reading database and backup schema are unchanged. A forced termination does not guarantee a resume hint.
+
+Mac QA used isolated settings and generated media. All 512 tests and 12 subtests passed offscreen with 8 skips. The packaged and installed apps reopened page 4 on consecutive launches, respected `--bookshelf` and returned to the shelf after a source move. The packaged app passed color PDF and CBZ launches and generated seven 2× images. The ZIP passed extraction, signature and startup checks. Audit verified the engine, 36 model files, and required licenses.
+
+Removed the previous app after verification, build intermediates, the unpackaged executable directory, extracted copy, temporary QA libraries and environment. Available space increased by about 877 MiB. After cleanup the installed app again passed strict signature verification and isolated startup.
+
+## Previous published checkpoint (2026-12-19)
 
 [Apple Silicon Beta 0.7.1b0.7](../releases/macos-beta-0.7.1b0.7.md) uses
 `main` commit `a7012e93f`, including the shared reader changes shipped in Windows

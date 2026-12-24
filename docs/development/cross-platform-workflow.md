@@ -21,6 +21,7 @@ Use short-lived branches and pull requests:
 
 Platform handover checkpoints are maintained in:
 
+- [Automatic resume — Windows and Linux acceptance (日本語)](auto-resume-platform-handover.ja.md)
 - [Page turns and Image Quality Demo — Windows and Linux acceptance (日本語)](page-turn-platform-handover.ja.md)
 - `docs/development/macos-handover.md`
 - `docs/development/windows-handover.md`

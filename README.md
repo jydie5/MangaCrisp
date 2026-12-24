@@ -58,9 +58,9 @@ Trust only funding links published in this repository.
 
 The standalone build does not require Python, uv, or Terminal.
 
-### [Download MangaCrisp for macOS (Apple Silicon) — Beta 0.7.1b0.7](https://github.com/jydie5/MangaCrisp/releases/download/macos-beta-0.7.1b0.7/MangaCrisp-v0.7.1b0.7-macos-apple-silicon-standalone.zip)
+### [Download MangaCrisp for macOS (Apple Silicon) — Beta 0.7.1b0.8](https://github.com/jydie5/MangaCrisp/releases/download/macos-beta-0.7.1b0.8/MangaCrisp-v0.7.1b0.8-macos-apple-silicon-standalone.zip)
 
-Open **Reading Settings** (default `P`) and choose **Vertical** to scroll with a trackpad, wheel or drag. Reopen the book to resume where you left off within the page. Spread is still the default. You can also edit 13 reader shortcuts, check book locations, review possible duplicates and reconnect missing external images or folders. [Mac release notes](docs/releases/macos-beta-0.7.1b0.7.md)
+Quit while reading and the next launch opens the same book at your saved page or vertical scroll position. Your first launch after upgrading opens the shelf. [Mac release notes](docs/releases/macos-beta-0.7.1b0.8.md)
 
 1. Download the standalone ZIP from the link above.
 2. Unzip it and move `MangaCrisp.app` to Applications.
@@ -114,7 +114,7 @@ extracted reading copy in `~/MangaCrisp Library`. For existing RAIV for mac
 users, the previous default `~/RAIV Library` is renamed to this location on
 first launch. A custom library location selected by the user is left unchanged.
 
-### Resume reading on startup (source builds)
+### Resume reading on startup (Mac b0.8)
 
 Quit while reading a book from your shelf and the next launch opens that book
 at the saved page, including your position within a page in Vertical mode.
