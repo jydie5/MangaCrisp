@@ -45,6 +45,23 @@ def _save_setting(path: Path, key: str, value: Any) -> None:
         temporary_path.replace(path)
 
 
+def load_startup_preferences(path: Path) -> tuple[bool, str | None]:
+    """The book ID is a one-launch hint. Reading positions stay in the library."""
+    startup = load_settings_file(path).get("startup")
+    if not isinstance(startup, dict):
+        return True, None
+    enabled = startup.get("auto_resume", True) is True
+    book_id = startup.get("book_id")
+    return enabled, book_id if isinstance(book_id, str) and book_id else None
+
+
+def save_startup_preferences(path: Path, enabled: bool, book_id: str | None = None) -> None:
+    startup: dict[str, Any] = {"auto_resume": enabled}
+    if enabled and book_id:
+        startup["book_id"] = book_id
+    _save_setting(path, "startup", startup)
+
+
 def load_reader_shortcuts(path: Path) -> dict[str, str]:
     from .reader_actions import effective_bindings
 

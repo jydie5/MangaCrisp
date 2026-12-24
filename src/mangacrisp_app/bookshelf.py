@@ -38,6 +38,10 @@ from mangacrisp_app.page_provider import (
     open_pages_for_viewer,
 )
 from mangacrisp_app.platform import open_directory
+from mangacrisp_app.quality_settings import (
+    load_startup_preferences,
+    save_startup_preferences,
+)
 from mangacrisp_app.relink import apply_relink, external_image, preview_relink
 from mangacrisp_app.viewer import (
     DEFAULT_FORWARD_PREFETCH_COUNT,
@@ -76,7 +80,6 @@ if PYSIDE_IMPORT_ERROR is None:
         QComboBox,
         QDialog,
         QDialogButtonBox,
-        QPlainTextEdit,
         QFileDialog,
         QHBoxLayout,
         QLabel,
@@ -86,6 +89,7 @@ if PYSIDE_IMPORT_ERROR is None:
         QMainWindow,
         QMenu,
         QMessageBox,
+        QPlainTextEdit,
         QPushButton,
         QStackedWidget,
         QToolButton,
@@ -552,10 +556,15 @@ def delete_outcome_message(deleted_titles: list[str], failed_titles: list[str]) 
 
 
 class BookshelfWindow(QMainWindow):
-    def __init__(self, library: LibraryService | None = None) -> None:
+    def __init__(self, library: LibraryService | None = None, *, resume_on_startup: bool = True) -> None:
         super().__init__()
         self.library = library or LibraryService.open()
         self.active_reader: SpreadWindow | None = None
+        self._active_book_id: str | None = None
+        self._resume_page: QWidget | None = None
+        self._closing = False
+        self._settings_path = self.library.paths.settings_path or self.library.paths.base_dir / "settings.json"
+        auto_resume, resume_id = load_startup_preferences(self._settings_path)
         self.active_capture: CaptureWindow | None = None
         self.capture_windows_hidden = False
         self.suppress_reader_return = False
@@ -656,6 +665,11 @@ class BookshelfWindow(QMainWindow):
         more_button.setToolTip(tr("その他の操作"))
         more_button.setPopupMode(QToolButton.InstantPopup)
         more_menu = QMenu(more_button)
+        self.auto_resume_action = more_menu.addAction(tr("起動時に読書を自動再開"))
+        self.auto_resume_action.setCheckable(True)
+        self.auto_resume_action.setChecked(auto_resume)
+        self.auto_resume_action.triggered.connect(self._toggle_auto_resume)
+        more_menu.addSeparator()
         self.recheck_action = more_menu.addAction(tr("本の保存場所を再確認"))
         self.recheck_action.triggered.connect(self.reload_books)
         self.duplicates_action = more_menu.addAction(tr("重複候補"))
@@ -831,7 +845,51 @@ class BookshelfWindow(QMainWindow):
         self.stack.addWidget(self.bookshelf_page)
         self.setCentralWidget(self.stack)
         self.reload_books()
-        QTimer.singleShot(0, self.confirm_library_location_if_needed)
+        # Consume before probing the source. An unavailable or broken book
+        # must not be retried every time the app starts.
+        if resume_id and not self._save_startup(auto_resume):
+            resume_id = None
+        if resume_id and auto_resume and resume_on_startup and is_library_dir_confirmed(self.library.paths):
+            self._resume_book(resume_id)
+        else:
+            QTimer.singleShot(0, self.confirm_library_location_if_needed)
+
+    def _resume_book(self, book_id: str) -> None:
+        self.open_book(book_id)
+        if self._pending_open is None:
+            return
+        # Avoid flashing covers before the reader. A slow volume can be
+        # skipped immediately without waiting for the file check timeout.
+        page = self._resume_page = QWidget(self.stack)
+        page.setObjectName("bookshelfRoot")
+        page.setAttribute(Qt.WA_StyledBackground, True)
+        page.setStyleSheet(BOOKSHELF_STYLE_SHEET)
+        layout = QVBoxLayout(page)
+        layout.addStretch()
+        message = QLabel(tr("読書を再開しています…"), page)
+        message.setObjectName("headerSubtitle")
+        layout.addWidget(message, alignment=Qt.AlignCenter)
+        cancel = QPushButton(tr("本棚へ戻る"), page)
+        cancel.setShortcut(Qt.Key_Escape)
+        cancel.clicked.connect(self._cancel_open)
+        layout.addWidget(cancel, alignment=Qt.AlignCenter)
+        layout.addStretch()
+        self.stack.addWidget(page)
+        self.stack.setCurrentWidget(page)
+
+    def _save_startup(self, enabled: bool, book_id: str | None = None) -> bool:
+        try:
+            save_startup_preferences(self._settings_path, enabled, book_id)
+        except (OSError, ValueError):
+            self.status_label.setText(tr("自動再開の設定を保存できませんでした。"))
+            return False
+        return True
+
+    def _toggle_auto_resume(self, enabled: bool) -> None:
+        if not self._save_startup(enabled):
+            self.auto_resume_action.setChecked(not enabled)
+        elif not enabled and self._resume_page is not None:
+            self._cancel_open()
 
     def show_duplicate_candidates(self) -> None:
         groups = duplicate_candidates(book for book, _ in self._book_snapshot)
@@ -1070,7 +1128,7 @@ class BookshelfWindow(QMainWindow):
         self.restore_records_action.setEnabled(records_allowed)
 
     def confirm_library_location_if_needed(self) -> None:
-        if is_library_dir_confirmed(self.library.paths):
+        if self._closing or is_library_dir_confirmed(self.library.paths):
             return
         message = QMessageBox(self)
         message.setWindowTitle(tr("本棚保存先"))
@@ -1620,10 +1678,11 @@ class BookshelfWindow(QMainWindow):
         self.open_book(book.id)
 
     def _show_reader(
-        self, window: SpreadWindow, title: str, *, fullscreen: bool = False
+        self, window: SpreadWindow, title: str, *, book_id: str | None = None, fullscreen: bool = False
     ) -> None:
         """Attach a reader to the stack and apply the common bookshelf sizing."""
         self.active_reader = window
+        self._active_book_id = book_id
         self.stack.addWidget(window)
         self.stack.setCurrentWidget(window)
         self.setWindowTitle(f"{APP_NAME} - {title}")
@@ -1687,6 +1746,11 @@ class BookshelfWindow(QMainWindow):
 
     def _cancel_open(self) -> None:
         self._open_timer.stop()
+        if self._resume_page is not None:
+            self.stack.removeWidget(self._resume_page)
+            self._resume_page.deleteLater()
+            self._resume_page = None
+            self.status_label.clear()
         self._pending_open = None
         self._open_scan.replace([])
 
@@ -1757,7 +1821,7 @@ class BookshelfWindow(QMainWindow):
             initial_page_layout=initial_page_layout,
             initial_quality_preset=initial_quality_preset,
         )
-        self._show_reader(window, book.title, fullscreen=fullscreen)
+        self._show_reader(window, book.title, book_id=book.id, fullscreen=fullscreen)
         if state and state.spread_mode == "single" and window.vertical_reader is not None:
             fraction = self.library.reading_states.vertical_fraction(book.id)
             if fraction is not None and 0 <= state.page_index < len(pages):
@@ -1786,9 +1850,12 @@ class BookshelfWindow(QMainWindow):
     def on_reader_closed(self, window: SpreadWindow) -> None:
         if self.active_reader is window:
             self.active_reader = None
+            self._active_book_id = None
         if self.stack.indexOf(window) >= 0:
             self.stack.removeWidget(window)
         window.deleteLater()
+        if self._closing:
+            return
         self.reload_books()
         if not self.suppress_reader_return:
             self.stack.setCurrentWidget(self.bookshelf_page)
@@ -1822,8 +1889,17 @@ class BookshelfWindow(QMainWindow):
         return self.library.bookmarks.update(book_id, bookmark_id, label, note)
 
     def closeEvent(self, event) -> None:
+        if self._closing:
+            super().closeEvent(event)
+            return
+        self._closing = True
+        # Closing the reader flushes its debounced position and clears its ID.
+        # Only a library book still open at app exit should launch next time.
+        book_id = self._active_book_id
         if self.active_reader is not None:
             self.close_active_reader(return_to_bookshelf=False)
+        if book_id and self.auto_resume_action.isChecked():
+            self._save_startup(True, book_id)
         self._cancel_open()
         self._scan_timer.stop()
         self._scan_generation = self._scan.replace([])
