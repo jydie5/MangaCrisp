@@ -6,7 +6,15 @@ Windows側の作業がPR #27まで先行したあと、macOSでMangaCrisp開発�
 引き継ぎです。Macでは必ず最新の`origin/main`から続けてください。古いMac側チェックアウトで
 共有ファイルを上書きしてはいけません。
 
-## 現在のMacリリース（2026-12-19）
+## 現在のMacリリース（2026-12-24）
+
+[Apple Silicon版 b0.8](../releases/macos-beta-0.7.1b0.8.md) から起動時の自動再開が既定でオンです。
+実装は PR #99。自動テスト512件とサブテスト12件が成功、8件をスキップしました。Mac実機での利用者確認も合格しました。
+配布ZIPとチェックサムは公開後の再取得で一致しました。アドホック署名で未公証です。
+前版、ビルド中間物、一時環境、検証用本棚を整理し、空き容量は約877 MiB増加しました。整理後に本番アプリの署名と起動を再確認しました。
+[Windows・Linuxへの引き継ぎ](auto-resume-platform-handover.ja.md)
+
+## 前回のMacリリース（2026-12-19）
 
 [Apple Silicon向けBeta 0.7.1b0.7](../releases/macos-beta-0.7.1b0.7.md)は
 `main` の `a7012e93f` から作成しました。Windows Preview b0.9で公開した縦読み、

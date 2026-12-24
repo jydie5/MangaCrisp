@@ -1,5 +1,7 @@
 # Windows development handover
 
+Start with the [automatic resume handover for Windows and Linux (日本語)](auto-resume-platform-handover.ja.md). The Mac b0.8 release includes these shared changes. Native acceptance and packaging on this platform remain pending.
+
 ## Windows Preview b0.9 (2026-12-12)
 
 [Release details](../releases/windows-preview-0.7.1b0.9.md) · PR #95.
