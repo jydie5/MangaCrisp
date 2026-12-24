@@ -2,6 +2,18 @@
 
 Start with the [automatic resume handover for Windows and Linux (日本語)](auto-resume-platform-handover.ja.md). The Mac b0.8 release includes these shared changes.
 
+## Windows Preview b0.10 (2026-12-24)
+
+[Windows Preview b0.10](https://github.com/jydie5/MangaCrisp/releases/tag/windows-preview-0.7.1b0.10)
+was published from main 188c53d by [Windows CI](https://github.com/jydie5/MangaCrisp/actions/runs/51486973401).
+The automated build, distribution audit and extracted ZIP startup passed.
+All four downloaded files matched their GitHub API digests. The 110,318,997-byte
+ZIP also matched the checksum file and manifest. Its SHA-256 is
+`8d6cb31c877cfb4f88f3b47cd4221f8ff7e788f8ed50ce6f688f34441666406f`.
+Removed verification copies and temporary notes (110,326,304 bytes).
+The local build below passed isolated installed startup again after cleanup.
+Manual acceptance, clean-account and Intel/AMD checks remain open.
+
 ## Windows local automatic resume build (2026-12-24)
 
 Built and installed main 188c53d on Windows x64 build 26340, Python 3.13.6,
@@ -17,7 +29,7 @@ the shelf. A seeded book reopened twice across normal window closes.
 `--bookshelf` skipped resume without disabling it. Moving the folder returned
 to the shelf and cleared the saved ID. Page and vertical offsets were covered
 by the shared tests. Manual checks were waived. Separate clean-account,
-Intel and AMD checks remain open. No new Windows release was published.
+Intel and AMD checks remain open.
 
 Removed the build tree, extracted source, duplicate app and test profile,
 reclaiming 319,863,394 bytes. Kept the previous installation for rollback
