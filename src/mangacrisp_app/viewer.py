@@ -3711,7 +3711,8 @@ def main() -> None:
                     raise SystemExit(exit_code)
             return
 
-        window = BookshelfWindow()
+        window = BookshelfWindow(resume_on_startup=not args.bookshelf)
+        app.aboutToQuit.connect(window.close)
         window.show()
         window.raise_()
         window.activateWindow()

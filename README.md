@@ -103,7 +103,7 @@ recorded in the [release notes](docs/releases/linux-preview-0.7.1b0.4.md),
 
 ## Read your first book
 
-1. Launch MangaCrisp to open the bookshelf.
+1. Launch MangaCrisp for the first time to open the bookshelf.
 2. Drag a PDF, ZIP, CBZ, RAR, CBR, 7z, CB7, image folder, or image onto the window.
 3. Confirm the import.
 4. Double-click the cover.
@@ -113,6 +113,18 @@ MangaCrisp keeps the source archive untouched. New installations store an
 extracted reading copy in `~/MangaCrisp Library`. For existing RAIV for mac
 users, the previous default `~/RAIV Library` is renamed to this location on
 first launch. A custom library location selected by the user is left unchanged.
+
+### Resume reading on startup (source builds)
+
+Quit while reading a book from your shelf and the next launch opens that book
+at the saved page, including your position within a page in Vertical mode.
+The bookshelf opens on your first launch after upgrading, when you return to
+the shelf before quitting, or when you quit in the Image Quality Demo.
+
+Automatic resume is on by default. To start on the shelf every time, uncheck
+**… → Resume reading on startup** on the bookshelf. Each book still remembers
+its position. If the book is missing, MangaCrisp opens the shelf and skips
+further automatic attempts on later launches.
 
 ## Earlier reader and bookshelf UX improvements
 
