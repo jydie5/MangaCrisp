@@ -1,6 +1,27 @@
 # Windows development handover
 
-Start with the [automatic resume handover for Windows and Linux (日本語)](auto-resume-platform-handover.ja.md). The Mac b0.8 release includes these shared changes. Native acceptance and packaging on this platform remain pending.
+Start with the [automatic resume handover for Windows and Linux (日本語)](auto-resume-platform-handover.ja.md). The Mac b0.8 release includes these shared changes.
+
+## Windows local automatic resume build (2026-12-24)
+
+Built and installed main 188c53d on Windows x64 build 26340, Python 3.13.6,
+PySide6 6.11.1, RTX 2070 SUPER, 96 DPI (100% on the test window).
+Qt offscreen suite passed with 511 tests, 9 skips and 12 subtests passed.
+The 380-file preview passed the distribution audit and sanitized ZIP startup.
+Local ZIP SHA-256 is
+`91a9ecdd80822f39ddf38b2c3206dc867468c195ce8f98d42e302788368f85cb`.
+
+The extracted executable and the installed copy after cleanup both passed
+automated native checks with a disposable image folder. First launch opened
+the shelf. A seeded book reopened twice across normal window closes.
+`--bookshelf` skipped resume without disabling it. Moving the folder returned
+to the shelf and cleared the saved ID. Page and vertical offsets were covered
+by the shared tests. Manual checks were waived. Separate clean-account,
+Intel and AMD checks remain open. No new Windows release was published.
+
+Removed the build tree, extracted source, duplicate app and test profile,
+reclaiming 319,863,394 bytes. Kept the previous installation for rollback
+and retained the preview ZIP, checksum, manifest, audit and logs.
 
 ## Windows Preview b0.9 (2026-12-12)
 
