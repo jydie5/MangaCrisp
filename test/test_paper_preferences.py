@@ -24,3 +24,28 @@ def test_paper_preferences_preserve_existing_settings(tmp_path) -> None:
     saved = json.loads(path.read_text(encoding="utf-8"))
     assert saved["language"] == "ja"
     assert saved["quality"]["ui_mode"] == "manual"
+
+
+def test_edge_sampling_ignores_page_art_corners_and_transparency():
+    from PySide6.QtGui import QColor, QImage, QPainter
+
+    from mangacrisp_app.paper_surface import sampled_edge
+
+    image = QImage(50, 80, QImage.Format_ARGB32)
+    image.fill(QColor("#f3ead8"))
+    painter = QPainter(image)
+    painter.fillRect(1, 1, 48, 78, QColor("black"))
+    painter.fillRect(0, 0, 5, 5, QColor("red"))
+    painter.end()
+    assert sampled_edge(image).name() == "#f3ead8"
+    image.fill(QColor(0, 0, 0, 0))
+    assert sampled_edge(image) is None
+    assert sampled_edge(QImage()) is None
+
+
+def test_margin_opt_in_is_not_an_animation_parameter(tmp_path):
+    path = tmp_path / "settings.json"
+    assert not load_paper_turn_preferences(path).match_margins
+    save_paper_turn_preferences(path, PaperTurnPreferences(match_margins=True))
+    assert load_paper_turn_preferences(path).match_margins
+    assert "match_margins" not in load_paper_turn_preferences(path).turn_options()

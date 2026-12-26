@@ -23,6 +23,10 @@ class PaperTurnPreferences:
     tint: str = "neutral"
     texture: bool = False
     shadows: bool = True
+    match_margins: bool = False
+
+    def turn_options(self) -> dict:
+        return {"speed": self.speed, "tint": self.tint, "texture": self.texture, "shadows": self.shadows}
 
 
 def normalize_paper_turn_preferences(value: object) -> PaperTurnPreferences:
@@ -33,6 +37,7 @@ def normalize_paper_turn_preferences(value: object) -> PaperTurnPreferences:
         tint=tint if tint in PAPER_TINTS else "neutral",
         texture=value.get("texture") is True,
         shadows=value.get("shadows", True) is not False,
+        match_margins=value.get("match_margins") is True,
     )
 
 

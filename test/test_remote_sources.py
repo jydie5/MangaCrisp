@@ -189,3 +189,40 @@ def test_webdav_url_encodes_a_literal_hash_and_percent_in_japanese_folder() -> N
     assert client._url_for("vol #4%25.cbz") == "https://books.example/%E6%9C%AC/vol%20%234%2525.cbz"
     with pytest.raises(RemoteSourceError):
         client._url_for("../book.cbz")
+
+
+def test_cover_preview_is_explicit_and_stale_results_cannot_replace_selection(qapp, tmp_path: Path):
+    import threading
+
+    from PySide6.QtGui import QColor, QImage
+    from PySide6.QtWidgets import QMainWindow
+
+    from mangacrisp_app.remote_sources import RemoteSourcesDialog
+
+    window = QMainWindow()
+    window.library = SimpleNamespace(paths=SimpleNamespace(base_dir=tmp_path, cache_dir=tmp_path / "cache"))
+    dialog = RemoteSourcesDialog(window)
+    dialog.current_source = _source("webdav", "https://books.example/dav/")
+    first = RemoteItem("a", "first.cbz", "first.cbz", False, '"r1"', 2_500_000)
+    second = RemoteItem("a", "second.cbz", "second.cbz", False, '"r2"', 2_500_000)
+    try:
+        dialog._browse_ready(dialog._browse_generation, [first, second])
+        dialog.item_list.setCurrentRow(0)
+        assert not dialog.cover_button.isHidden()
+        assert dialog.item_list.currentItem().icon().isNull()
+        assert dialog._cover_request is None
+        stopped = threading.Event()
+        dialog._cover_request = (-3, first.identity, stopped)
+        dialog.item_list.setCurrentRow(1)
+        assert stopped.is_set()
+        image = QImage(80, 110, QImage.Format_RGB32)
+        image.fill(QColor("green"))
+        dialog._preview_ready(-3, image)
+        assert dialog.item_list.currentItem().icon().isNull()
+        dialog._cover_request = (-4, second.identity, threading.Event())
+        dialog._preview_ready(-4, image)
+        assert not dialog.item_list.currentItem().icon().isNull()
+        assert dialog.status.text() == second.title
+    finally:
+        dialog.close()
+        window.close()

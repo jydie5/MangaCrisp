@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QEvent, Qt
-from PySide6.QtGui import QColor, QPainter
-from PySide6.QtWidgets import QWidget
+from PySide6.QtGui import QColor, QImage, QPainter, QPixmap
+from PySide6.QtWidgets import QLabel, QWidget
 
 from mangacrisp_app.page_turn import PAPER_TINT_COLORS
 
@@ -49,3 +49,31 @@ class PaperSurfaceOverlay(QWidget):
                     painter.drawPoint(x, y)
         finally:
             painter.end()
+
+def sampled_edge(image: QImage) -> QColor | None:
+    """Median visible colour on the rim. Ignore art in the page interior."""
+    if image.isNull():
+        return None
+    w, h = image.width() - 1, image.height() - 1
+    pixels = []
+    for index in range(1, 17):
+        x, y = w * index // 17, h * index // 17
+        for pair in ((x, 0), (x, h), (0, y), (w, y)):
+            color = image.pixelColor(*pair)
+            if color.alpha() >= 192:
+                pixels.append(color.getRgb())
+    if len(pixels) < 16:
+        return None
+    return QColor(*(sorted(row[i] for row in pixels)[len(pixels) // 2] for i in range(3)))
+
+
+def apply_page_margin(label: QLabel, pixmap: QPixmap | None, enabled: bool) -> None:
+    """Tint only the label behind the page and reuse the result across repaints."""
+    key = pixmap.cacheKey() if enabled and pixmap is not None and not pixmap.isNull() else 0
+    if getattr(label, "_margin_key", 0) == key:
+        return
+    color = sampled_edge(pixmap.toImage()) if key and pixmap is not None else None
+    style = f"QLabel#pagePane {{ background-color: {color.name()}; }}" if color else ""
+    if style != label.styleSheet():
+        label.setStyleSheet(style)
+    label._margin_key = key

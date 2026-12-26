@@ -575,3 +575,22 @@ class FastModeTests(ViewerWindowTestCase):
         self.assertEqual(window.current_parameter_key(), fast_correction.FAST_KEY)
         window.apply_preset(window.find_quality_preset("自然"), persist=False, request_prefetch=False)
         self.assertEqual(window.current_parameter_key(), current)
+
+
+class PaperComparisonTests(ViewerWindowTestCase):
+    def test_original_preset_clears_the_paper_bypass_without_erasing_settings(self):
+        from PySide6.QtGui import QColor, QPixmap
+
+        window = self.window
+        window.paper_margin_check.setChecked(True)
+        pixmap = QPixmap(60, 90)
+        pixmap.fill(QColor("#e5e8eb"))
+        window.left.setPixmap(pixmap)
+        window.update_paper_appearance()
+        self.assertIn("#e5e8eb", window.left.styleSheet())
+        window.apply_preset(window.find_quality_preset("原画"), render=False, persist=False, request_prefetch=False)
+        self.assertTrue(window.paper_surface_overlay.isHidden())
+        self.assertEqual(window.left.styleSheet(), "")
+        window.apply_preset(window.find_quality_preset("自然"), render=False, persist=False, request_prefetch=False)
+        self.assertFalse(window.paper_surface_overlay.isHidden())
+        self.assertTrue(window.paper_turn_preferences.match_margins)

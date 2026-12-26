@@ -17,6 +17,10 @@ _active_language = "en"
 
 
 ENGLISH_TRANSLATIONS = {
+    "表紙を確認": "Preview Cover",
+    "表紙を確認中…": "Fetching cover…",
+    "表紙だけを取得できません。「開く」で本を取得できます。": "Cover preview unavailable. Choose Open to download the book.",
+    "余白を原稿に合わせる": "Match page edges",
     "PDF描画、画像補正、クラウド・NASの一時キャッシュを削除しますか？": "Clear PDF, image processing and Cloud & NAS caches?",
     "本が更新されました。一覧を更新してください。": "The book changed. Refresh the list.",
     "プレビューを表示中です。取得が終わると開きます。": "Previewing the book. It will open once downloaded.",

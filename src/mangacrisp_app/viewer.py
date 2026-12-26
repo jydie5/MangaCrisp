@@ -120,7 +120,7 @@ try:
 
     from mangacrisp_app.image_viewport import SpreadViewport
     from mangacrisp_app.page_thumbnails import ThumbnailController
-    from mangacrisp_app.paper_surface import PaperSurfaceOverlay
+    from mangacrisp_app.paper_surface import PaperSurfaceOverlay, apply_page_margin
     from mangacrisp_app.reader_widgets import (
         READER_STYLE_SHEET,
         ChoiceButton,
@@ -760,7 +760,7 @@ class SpreadWindow(QMainWindow):
             self.page_turn_layer = None
             return
         self.page_turn_layer = layer
-        layer.set_paper_appearance(**self.paper_turn_preferences.__dict__)
+        layer.set_paper_appearance(**self.paper_turn_preferences.turn_options())
         layer.hide()
         finished = getattr(layer, "finished", None)
         if finished is not None and hasattr(finished, "connect"):
@@ -939,6 +939,10 @@ class SpreadWindow(QMainWindow):
         self.paper_shadow_check.setChecked(self.paper_turn_preferences.shadows)
         self.paper_shadow_check.stateChanged.connect(self.on_paper_turn_preferences_changed)
         paper_flags.addWidget(self.paper_shadow_check)
+        self.paper_margin_check = QCheckBox(tr("余白を原稿に合わせる"), controls)
+        self.paper_margin_check.setChecked(self.paper_turn_preferences.match_margins)
+        self.paper_margin_check.stateChanged.connect(self.on_paper_turn_preferences_changed)
+        paper_flags.addWidget(self.paper_margin_check)
         paper_flags.addStretch(1)
         layout.addLayout(paper_flags)
         self.shortcut_editor_button = QPushButton(tr("読書ショートカット"), controls)
@@ -1109,17 +1113,12 @@ class SpreadWindow(QMainWindow):
         self.paper_turn_preferences = PaperTurnPreferences(
             speed=str(speed), tint=str(tint), texture=self.paper_texture_check.isChecked(),
             shadows=self.paper_shadow_check.isChecked(),
+            match_margins=self.paper_margin_check.isChecked(),
         )
         layer = getattr(self, "page_turn_layer", None)
         if layer is not None:
-            layer.set_paper_appearance(**self.paper_turn_preferences.__dict__)
-        overlay = getattr(self, "paper_surface_overlay", None)
-        if overlay is not None:
-            overlay.set_appearance(
-                tint=self.paper_turn_preferences.tint,
-                texture=self.paper_turn_preferences.texture,
-                enabled=not self.original_check.isChecked(),
-            )
+            layer.set_paper_appearance(**self.paper_turn_preferences.turn_options())
+        self.update_paper_appearance()
         try:
             save_paper_turn_preferences(self.settings_path, self.paper_turn_preferences)
         except (OSError, ValueError):
@@ -1684,6 +1683,7 @@ class SpreadWindow(QMainWindow):
         self.original_check.blockSignals(True)
         self.original_check.setChecked(is_original)
         self.original_check.blockSignals(False)
+        self.update_paper_appearance()
         self.current_quality_preset = preset["name"]
         self.quality_preset_for_state = preset["name"]
         if not is_original:
@@ -1850,13 +1850,19 @@ class SpreadWindow(QMainWindow):
             custom_presets=self.custom_presets,
         )
 
-    def on_original_compare_changed(self) -> None:
-        self.cancel_page_turn()
+    def update_paper_appearance(self) -> None:
+        corrected = not self.original_check.isChecked()
         self.paper_surface_overlay.set_appearance(
             tint=self.paper_turn_preferences.tint,
             texture=self.paper_turn_preferences.texture,
-            enabled=not self.original_check.isChecked(),
+            enabled=corrected,
         )
+        for label in (self.left, self.right):
+            apply_page_margin(label, label.pixmap(), corrected and self.paper_turn_preferences.match_margins)
+
+    def on_original_compare_changed(self) -> None:
+        self.cancel_page_turn()
+        self.update_paper_appearance()
         visible_indexes = self.visible_page_indexes()
         self.clear_queued_display_requests()
         self.display_pixmap_cache.clear()
@@ -3220,11 +3226,13 @@ class SpreadWindow(QMainWindow):
         pixmap = self.display_pixmap_cache[key]
         label.setText("")
         label.setPixmap(pixmap)
+        apply_page_margin(label, pixmap, self.paper_turn_preferences.match_margins and not self.original_check.isChecked())
         self.shown_display_keys[id(label)] = key
 
     def clear_display_pixmap(self, label: QLabel) -> None:
         label.setText("")
         label.setPixmap(QPixmap())
+        apply_page_margin(label, None, False)
         self.shown_display_keys[id(label)] = None
 
     def warm_display_pixmap_cache(self, indexes: list[int]) -> None:

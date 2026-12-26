@@ -29,8 +29,8 @@ from mangacrisp_app.archive_utils import IMAGE_EXTENSIONS, natural_sort_key
 from mangacrisp_app.i18n import tr
 
 try:
-    from PySide6.QtCore import QObject, Qt, Signal
-    from PySide6.QtGui import QImage, QPixmap
+    from PySide6.QtCore import QObject, QSize, Qt, Signal
+    from PySide6.QtGui import QIcon, QImage, QPixmap
     from PySide6.QtWidgets import (
         QDialog,
         QDialogButtonBox,
@@ -611,6 +611,7 @@ class RemoteSourcesDialog(QDialog):
         self._cancelled_downloads: set[int] = set()
         self._next_download_generation = -1
         self._stop_preview = threading.Event()
+        self._cover_request: tuple[int, str, threading.Event] | None = None
         self._worker_signals = _WorkerSignals(self)
         self._worker_signals.browse_ready.connect(self._browse_ready)
         self._worker_signals.browse_failed.connect(self._browse_failed)
@@ -634,7 +635,9 @@ class RemoteSourcesDialog(QDialog):
         self.source_list.currentRowChanged.connect(self._select_source)
         row.addWidget(self.source_list, 1)
         self.item_list = QListWidget(self)
+        self.item_list.setIconSize(QSize(38, 50))
         self.item_list.itemDoubleClicked.connect(self._activate_item)
+        self.item_list.currentRowChanged.connect(self._selection_changed)
         row.addWidget(self.item_list, 2)
         layout.addLayout(row, 1)
         controls = QHBoxLayout()
@@ -650,6 +653,10 @@ class RemoteSourcesDialog(QDialog):
         self.open_button = QPushButton(tr("開く"), self)
         self.open_button.clicked.connect(self._open_selected)
         controls.addWidget(self.open_button)
+        self.cover_button = QPushButton(tr("表紙を確認"), self)
+        self.cover_button.clicked.connect(self._request_cover)
+        self.cover_button.hide()
+        controls.addWidget(self.cover_button)
         self.disconnect_button = QPushButton(tr("接続を解除"), self)
         self.disconnect_button.clicked.connect(self._disconnect_selected)
         controls.addWidget(self.disconnect_button)
@@ -710,6 +717,36 @@ class RemoteSourcesDialog(QDialog):
         self._workers[generation] = thread
         thread.start()
 
+    def _selection_changed(self, _row: int) -> None:
+        if self._cover_request:
+            self._cover_request[2].set()
+            self._cover_request = None
+        self.preview_label.clear()
+        self.preview_label.setMaximumHeight(0)
+        item = self._selected_item()
+        self.cover_button.setVisible(bool(
+            self.current_source and self.current_source.kind == "webdav" and item and not item.is_directory
+            and Path(item.title).suffix.lower() in {".zip", ".cbz"}
+            and (item.revision or "").startswith('"')
+        ))
+
+    def _request_cover(self) -> None:
+        item = self._selected_item()
+        source = self.current_source
+        if not item or not source or self._cover_request or self._download_dialog:
+            return
+        generation = self._next_download_generation
+        self._next_download_generation -= 1
+        stop = threading.Event()
+        self._cover_request = (generation, item.identity, stop)
+        self.status.setText(tr("表紙を確認中…"))
+        threading.Thread(
+            target=self._preview_while_downloading,
+            args=(generation, source, item, self.credentials.get(source.id), stop,
+                  self._worker_signals, None, True),
+            name="MangaCrispRemoteCover", daemon=True,
+        ).start()
+
     def _worker_finished(self, generation: int) -> None:
         self._workers.pop(generation, None)
         self._cancelled_downloads.discard(generation)
@@ -718,6 +755,9 @@ class RemoteSourcesDialog(QDialog):
             QDialog.done(self, result)
 
     def done(self, result: int) -> None:
+        if self._cover_request:
+            self._cover_request[2].set()
+            self._cover_request = None
         # The background task must outlive its network operation. Delaying dismissal rather
         # than terminating it avoids corrupting a partial download or crashing
         # if a user closes this modal while a server is responding.
@@ -732,10 +772,17 @@ class RemoteSourcesDialog(QDialog):
             return
         self.current_items = items
         self.status.setText(tr("{count} 件", count=len(self.current_items)))
+        library_books = self.library.books.list_books() if hasattr(self.library, "books") else []
+        covers = {book.id: book.cover_thumbnail_path for book in library_books
+                  if book.source_kind == "remote" and book.cover_thumbnail_path}
         for remote_item in self.current_items:
             prefix = "📁 " if remote_item.is_directory else ""
             item = QListWidgetItem(prefix + remote_item.title)
             item.setData(Qt.UserRole, remote_item.relative_path)
+            if covers and not remote_item.is_directory:
+                key = "remote:" + self.library.remote_digest(remote_item.identity)[:32]
+                if key in covers:
+                    item.setIcon(QIcon(str(covers[key])))
             if remote_item.size is not None:
                 item.setToolTip(f"{remote_item.relative_path}\n{remote_item.size:,} bytes")
             self.item_list.addItem(item)
@@ -882,6 +929,7 @@ class RemoteSourcesDialog(QDialog):
     def _start_webdav_download(self, source: RemoteSource, item: RemoteItem, destination: Path) -> None:
         if self._download_dialog is not None:
             return
+        self._selection_changed(self.item_list.currentRow())
         dialog = QProgressDialog(tr("ダウンロード中…"), tr("中止"), 0, 0, self)
         dialog.setWindowModality(Qt.WindowModal)
         dialog.setAutoClose(False)
@@ -917,8 +965,8 @@ class RemoteSourcesDialog(QDialog):
         ).start()
 
     @staticmethod
-    def _preview_while_downloading(generation, source, item, credentials, cancelled, signals, resume) -> None:
-        if cancelled.wait(0.35):
+    def _preview_while_downloading(generation, source, item, credentials, cancelled, signals, resume, cover_only=False) -> None:
+        if cancelled.wait(0.05 if cover_only else 0.35):
             return
         try:
             from PIL import Image
@@ -938,9 +986,29 @@ class RemoteSourcesDialog(QDialog):
             if not cancelled.is_set():
                 signals.preview_ready.emit(generation, image)
         except (RemoteSourceError, OSError, ValueError, RuntimeError, Image.DecompressionBombError):
-            return  # Preview is optional. The independent download still owns error reporting.
+            if cover_only and not cancelled.is_set():
+                try:
+                    signals.preview_ready.emit(generation, None)
+                except RuntimeError:
+                    pass  # The dialog was already dismissed.
 
-    def _preview_ready(self, generation: int, image: QImage) -> None:
+    def _preview_ready(self, generation: int, image: QImage | None) -> None:
+        if self._cover_request and self._cover_request[0] == generation:
+            request, self._cover_request = self._cover_request, None
+            selected = self._selected_item()
+            if not selected or request[1] != selected.identity or request[2].is_set():
+                return
+            if image is None:
+                self.status.setText(tr("表紙だけを取得できません。「開く」で本を取得できます。"))
+                return
+            cover = QPixmap.fromImage(image)
+            self.item_list.currentItem().setIcon(QIcon(cover.scaled(76, 100, Qt.KeepAspectRatio, Qt.SmoothTransformation)))
+            self.preview_label.setMaximumHeight(220)
+            self.preview_label.setPixmap(cover.scaledToHeight(min(image.height(), 220), Qt.SmoothTransformation))
+            self.status.setText(selected.title)
+            return
+        if image is None:
+            return
         if generation != self._active_download_generation or generation in self._cancelled_downloads:
             return
         self.preview_label.setMaximumHeight(260)
