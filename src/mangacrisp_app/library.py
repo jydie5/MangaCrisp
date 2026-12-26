@@ -451,6 +451,43 @@ class LibraryService:
             imported_books.append(self.books.get(book.id) or book)
         return imported_books
 
+    @staticmethod
+    def remote_digest(identity: str, group: str = "") -> str:
+        return sha256(f"{identity}\0{group}".encode()).hexdigest()
+
+    def import_remote_books(
+        self, path: Path, identity: str, revision: str | None, title: str
+    ) -> list[Book]:
+        """Refresh a read-only volume without keying its history to a cache path."""
+        if not identity:
+            raise ValueError("Missing shelf identity")
+        scanned = self.scanner.scan_many(path)
+        results = []
+        for candidate in scanned:
+            group = archive_group_key_from_source_uri(candidate.source_uri)
+            digest = self.remote_digest(identity, group)
+            book_id = "remote:" + digest[:32]
+            version = sha256(revision.encode()).hexdigest() if revision else ""
+            uri = f"remote:{digest}/{version}"
+            if group:
+                uri += "#mangacrisp-group=" + group
+            prior = self.books.get(book_id)
+            if prior and version and prior.source_uri == uri and Path(prior.local_path).exists():
+                results.append(prior)
+                continue
+            # The stable title keeps the managed directory and its atomic
+            # replacement path unchanged even if a provider renames a volume.
+            name = candidate.title if group else (Path(title).stem or candidate.title)
+            book = candidate.with_updates(
+                id=book_id, title=prior.title if prior else name, source_uri=uri, source_kind="remote",
+            )
+            if book.file_kind in {"image", "folder"}:
+                self.books.upsert(book, preserve_reading_history=True)
+            else:
+                self.importer.import_book(book)
+            results.append(self.books.get(book_id) or book)
+        return results
+
     def delete_book(self, book_id: str, remove_managed_storage: bool = True) -> bool:
         if remove_managed_storage:
             self.importer.delete_managed_storage(book_id)

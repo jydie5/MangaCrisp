@@ -169,3 +169,7 @@ def save_quality_preferences(
             "custom_presets": valid_presets,
         },
     )
+
+
+def save_voice_phrases(path: Path, phrases: list[str]) -> None:
+    _save_setting(path, "voice_phrases", phrases)

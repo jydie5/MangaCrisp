@@ -8,6 +8,7 @@ import threading
 import time
 import unicodedata
 from collections.abc import Iterable
+from dataclasses import dataclass
 from pathlib import Path
 
 from mangacrisp_app.archive_utils import is_image, natural_sort_key
@@ -43,6 +44,11 @@ from mangacrisp_app.quality_settings import (
     save_startup_preferences,
 )
 from mangacrisp_app.relink import apply_relink, external_image, preview_relink
+from mangacrisp_app.shelf_metadata import (
+    ShelfEntry,
+    ShelfMetadataStore,
+    inferred_volume,
+)
 from mangacrisp_app.viewer import (
     DEFAULT_FORWARD_PREFETCH_COUNT,
     DEFAULT_PREVIOUS_PREFETCH_COUNT,
@@ -77,6 +83,7 @@ if PYSIDE_IMPORT_ERROR is None:
     from PySide6.QtGui import QAction, QIcon
     from PySide6.QtWidgets import (
         QApplication,
+        QCheckBox,
         QComboBox,
         QDialog,
         QDialogButtonBox,
@@ -97,7 +104,7 @@ if PYSIDE_IMPORT_ERROR is None:
         QWidget,
     )
 else:
-    QEvent = QItemSelectionModel = QTimer = QObject = QSize = Qt = Signal = QAction = QIcon = QApplication = QFileDialog = QComboBox = QHBoxLayout = QLabel = QListWidget = QListWidgetItem = QLineEdit = QMessageBox = QMenu = QPushButton = QStackedWidget = QToolButton = QVBoxLayout = QWidget = None
+    QEvent = QItemSelectionModel = QTimer = QObject = QSize = Qt = Signal = QAction = QIcon = QApplication = QFileDialog = QCheckBox = QComboBox = QHBoxLayout = QLabel = QListWidget = QListWidgetItem = QLineEdit = QMessageBox = QMenu = QPushButton = QStackedWidget = QToolButton = QVBoxLayout = QWidget = None
     QMainWindow = object
 
 
@@ -222,7 +229,40 @@ def filter_books_for_discovery(
     return sorted(entries, key=lambda entry: _book_title_sort_key(entry[0]))
 
 
-def next_book_after_reading(current_book_id: str, books: list[Book]) -> Book | None:
+def series_ordered_entries(
+    entries: list[BookSnapshot], metadata: ShelfMetadataStore
+) -> list[BookSnapshot]:
+    """Present inferred/manual series as adjacent, volume-ordered shelf cards."""
+    return sorted(
+        entries,
+        key=lambda entry: (
+            metadata.series_name(entry[0]).casefold(),
+            metadata.entry(entry[0].id).volume_order
+            if metadata.entry(entry[0].id).volume_order is not None
+            else inferred_volume(entry[0].title)
+            if inferred_volume(entry[0].title) is not None
+            else 2**31,
+            _book_title_sort_key(entry[0]),
+        ),
+    )
+
+
+def next_book_after_reading(
+    current_book_id: str,
+    books: list[Book],
+    metadata: ShelfMetadataStore | None = None,
+) -> Book | None:
+    """Return the next volume in a configured series, or legacy shelf order.
+
+    The optional metadata argument keeps callers outside the bookshelf (and
+    older tests) compatible while the reader gains a predictable next-volume
+    action for both inferred and manually named series.
+    """
+    current = next((book for book in books if book.id == current_book_id), None)
+    if current is None:
+        return None
+    if metadata is not None:
+        return metadata.next_book(current, books)
     ordered_books = books_in_folder_display_order(books)
     for index, book in enumerate(ordered_books):
         if book.id == current_book_id:
@@ -513,6 +553,35 @@ QWidget#bookshelfRoot QScrollBar::handle:vertical:hover {
 """
 
 
+def bookshelf_style_sheet(theme: str) -> str:
+    """Keep both shelf themes on the same calm, high-contrast visual system."""
+    if theme != "light":
+        return BOOKSHELF_STYLE_SHEET
+    replacements = {
+        "#0e1622": "#f4f7f8",
+        "#0b1320": "#ffffff",
+        "#151f2e": "#ffffff",
+        "#1d293a": "#edf2f4",
+        "#1c2b3d": "#e5f3f0",
+        "#183d3b": "#d6f1ea",
+        "#26364a": "#d0dadd",
+        "#3b4d62": "#9babb0",
+        "#436074": "#6e888d",
+        "#1a2431": "#e4eaec",
+        "#2b394a": "#c6d0d3",
+        "#eef5f3": "#17242a",
+        "#f3faf8": "#102027",
+        "#aeb8c2": "#52676e",
+        "#778695": "#718187",
+        "#697888": "#728188",
+        "#0b1820": "#103c36",
+    }
+    stylesheet = BOOKSHELF_STYLE_SHEET
+    for source, replacement in replacements.items():
+        stylesheet = stylesheet.replace(source, replacement)
+    return stylesheet
+
+
 def context_menu_target_ids(clicked_id: str | None, selected_ids: list[str]) -> list[str]:
     """Books a right-click acts on: the selection when the clicked book is in it, otherwise just that book."""
     if clicked_id is None:
@@ -555,6 +624,14 @@ def delete_outcome_message(deleted_titles: list[str], failed_titles: list[str]) 
     return tr("{count}冊を本棚から削除しました。", count=len(deleted_titles))
 
 
+@dataclass(frozen=True)
+class RemoteRegistration:
+    path: Path
+    identity: str
+    revision: str | None
+    title: str
+
+
 class BookshelfWindow(QMainWindow):
     def __init__(self, library: LibraryService | None = None, *, resume_on_startup: bool = True) -> None:
         super().__init__()
@@ -564,11 +641,13 @@ class BookshelfWindow(QMainWindow):
         self._resume_page: QWidget | None = None
         self._closing = False
         self._settings_path = self.library.paths.settings_path or self.library.paths.base_dir / "settings.json"
+        self.shelf_metadata = ShelfMetadataStore(self.library.paths.base_dir / "shelf-metadata.json")
         auto_resume, resume_id = load_startup_preferences(self._settings_path)
         self.active_capture: CaptureWindow | None = None
         self.capture_windows_hidden = False
         self.suppress_reader_return = False
-        self.register_queue: list[Path] = []
+        self.register_queue: list[Path | RemoteRegistration] = []
+        self._opening_remote = False
         self.register_total = 0
         self.register_done_count = 0
         self.register_running = False
@@ -608,7 +687,7 @@ class BookshelfWindow(QMainWindow):
         root = QWidget(self.stack)
         root.setObjectName("bookshelfRoot")
         root.setAttribute(Qt.WA_StyledBackground, True)
-        root.setStyleSheet(BOOKSHELF_STYLE_SHEET)
+        root.setStyleSheet(bookshelf_style_sheet(self.shelf_metadata.preferences.theme))
         self.bookshelf_page = root
         layout = QVBoxLayout(root)
         layout.setContentsMargins(24, 22, 24, 18)
@@ -632,6 +711,12 @@ class BookshelfWindow(QMainWindow):
         header_subtitle.setWordWrap(True)
         header_block_layout.addWidget(header_subtitle)
         header_row.addWidget(header_block, 1)
+
+        self.continue_button = QPushButton(tr("続きから"), root)
+        self.continue_button.setObjectName("secondaryButton")
+        self.continue_button.setToolTip(tr("最後に読んだ、非表示にしていない本を開きます。"))
+        self.continue_button.clicked.connect(self.open_continue_book)
+        header_row.addWidget(self.continue_button)
 
         self.quality_demo_button = QPushButton(tr("画質比較デモ"), root)
         self.quality_demo_button.setObjectName("secondaryButton")
@@ -669,6 +754,27 @@ class BookshelfWindow(QMainWindow):
         self.auto_resume_action.setCheckable(True)
         self.auto_resume_action.setChecked(auto_resume)
         self.auto_resume_action.triggered.connect(self._toggle_auto_resume)
+        more_menu.addSeparator()
+        remote_sources_action = more_menu.addAction(tr("クラウド・NAS"))
+        remote_sources_action.triggered.connect(self.open_remote_sources)
+        series_action = more_menu.addAction(tr("シリーズを整理…"))
+        series_action.triggered.connect(self.edit_selected_series)
+        columns_menu = more_menu.addMenu(tr("本棚の列"))
+        self.shelf_columns_actions: dict[int, QAction] = {}
+        for columns, label in ((0, tr("自動")), (2, "2"), (3, "3"), (4, "4"), (5, "5")):
+            action = columns_menu.addAction(label)
+            action.setCheckable(True)
+            action.setChecked(self.shelf_metadata.preferences.columns == columns)
+            action.triggered.connect(lambda _checked=False, value=columns: self.set_shelf_columns(value))
+            self.shelf_columns_actions[columns] = action
+        theme_menu = more_menu.addMenu(tr("表示テーマ"))
+        self.shelf_theme_actions: dict[str, QAction] = {}
+        for theme, label in (("dark", tr("ダーク")), ("light", tr("ライト"))):
+            action = theme_menu.addAction(label)
+            action.setCheckable(True)
+            action.setChecked(self.shelf_metadata.preferences.theme == theme)
+            action.triggered.connect(lambda _checked=False, value=theme: self.set_shelf_theme(value))
+            self.shelf_theme_actions[theme] = action
         more_menu.addSeparator()
         self.recheck_action = more_menu.addAction(tr("本の保存場所を再確認"))
         self.recheck_action.triggered.connect(self.reload_books)
@@ -771,8 +877,7 @@ class BookshelfWindow(QMainWindow):
         self.list_widget.setResizeMode(QListWidget.Adjust)
         self.list_widget.setUniformItemSizes(True)
         self.list_widget.setWordWrap(True)
-        self.list_widget.setIconSize(QSize(132, 192))
-        self.list_widget.setGridSize(QSize(190, 292))
+        self._apply_shelf_columns()
         self.list_widget.setSpacing(16)
         self.list_widget.setSelectionMode(QListWidget.ExtendedSelection)
         self.list_widget.setContextMenuPolicy(Qt.CustomContextMenu)
@@ -863,7 +968,7 @@ class BookshelfWindow(QMainWindow):
         page = self._resume_page = QWidget(self.stack)
         page.setObjectName("bookshelfRoot")
         page.setAttribute(Qt.WA_StyledBackground, True)
-        page.setStyleSheet(BOOKSHELF_STYLE_SHEET)
+        page.setStyleSheet(bookshelf_style_sheet(self.shelf_metadata.preferences.theme))
         layout = QVBoxLayout(page)
         layout.addStretch()
         message = QLabel(tr("読書を再開しています…"), page)
@@ -890,6 +995,163 @@ class BookshelfWindow(QMainWindow):
             self.auto_resume_action.setChecked(not enabled)
         elif not enabled and self._resume_page is not None:
             self._cancel_open()
+
+    def _apply_shelf_columns(self) -> None:
+        """Set a touch-friendly card density; IconMode wraps to the window width."""
+        columns = self.shelf_metadata.preferences.columns
+        # "自動" is intentionally a balanced desktop card rather than an
+        # unreliable viewport measurement before the window is shown.
+        dimensions = {
+            0: (132, 192, 190, 292),
+            2: (202, 292, 270, 398),
+            3: (156, 228, 218, 334),
+            4: (132, 192, 190, 292),
+            5: (110, 160, 164, 252),
+        }
+        icon_width, icon_height, cell_width, cell_height = dimensions[columns]
+        self._shelf_grid_size = QSize(cell_width, cell_height)
+        self.list_widget.setIconSize(QSize(icon_width, icon_height))
+        self.list_widget.setGridSize(self._shelf_grid_size)
+        for row in range(self.list_widget.count()):
+            item = self.list_widget.item(row)
+            if item is not None:
+                item.setSizeHint(self._shelf_grid_size)
+
+    def set_shelf_columns(self, columns: int) -> None:
+        self.shelf_metadata.set_preferences(columns=columns)
+        for value, action in self.shelf_columns_actions.items():
+            action.setChecked(value == self.shelf_metadata.preferences.columns)
+        self._apply_shelf_columns()
+        self._refresh_book_view()
+
+    def _apply_shelf_theme(self) -> None:
+        self.bookshelf_page.setStyleSheet(
+            bookshelf_style_sheet(self.shelf_metadata.preferences.theme)
+        )
+        if self._resume_page is not None:
+            self._resume_page.setStyleSheet(
+                bookshelf_style_sheet(self.shelf_metadata.preferences.theme)
+            )
+
+    def set_shelf_theme(self, theme: str) -> None:
+        self.shelf_metadata.set_preferences(theme=theme)
+        for value, action in self.shelf_theme_actions.items():
+            action.setChecked(value == self.shelf_metadata.preferences.theme)
+        self._apply_shelf_theme()
+
+    def _continue_book(self) -> Book | None:
+        candidates = [
+            book
+            for book, _state in self._book_snapshot
+            if book.last_opened_at is not None
+            and not self.shelf_metadata.entry(book.id).hide_from_continue
+        ]
+        if not candidates:
+            return None
+        return max(candidates, key=lambda book: (book.last_opened_at or "", book.id))
+
+    def _update_continue_button(self) -> None:
+        book = self._continue_book()
+        self.continue_button.setEnabled(book is not None)
+        self.continue_button.setToolTip(
+            tr("最後に読んだ、非表示にしていない本を開きます。")
+            if book is None
+            else tr("続きから: {title}", title=book.title)
+        )
+
+    def open_continue_book(self) -> None:
+        book = self._continue_book()
+        if book is None:
+            self.status_label.setText(tr("続きから開ける本はありません。"))
+            return
+        self.open_book(book.id)
+
+    def open_remote_sources(self) -> None:
+        """Open optional Remote Sources without making it a startup dependency."""
+        try:
+            from mangacrisp_app.remote_sources import open_sources
+
+            open_sources(self)
+        except Exception as exc:  # optional provider UI must never break the shelf
+            self.status_label.setText(tr("クラウド・NASを開けません: {error}", error=exc))
+
+    def open_remote_book(
+        self, local_path: Path | str, identity: str | None = None,
+        revision: str | None = None, title: str | None = None,
+    ) -> None:
+        """Queue a remote import on the existing worker and open it once committed."""
+        path = Path(local_path)
+        if not path.exists():
+            self.status_label.setText(tr("取得した本が見つかりません。"))
+            return
+        if not identity:
+            self.enqueue_register_paths([path])
+            return
+        self.register_queue.append(RemoteRegistration(path, identity, revision, title or path.name))
+        self.register_total += 1
+        self.start_next_register()
+
+    def edit_selected_series(self) -> None:
+        book = self.selected_book()
+        if book is None:
+            self.status_label.setText(tr("シリーズを整理する本を選んでください。"))
+            return
+        self.edit_book_series(book)
+
+    def edit_book_series(self, book: Book) -> None:
+        entry = self.shelf_metadata.entry(book.id)
+        dialog = QDialog(self)
+        dialog.setWindowTitle(tr("シリーズを整理"))
+        layout = QVBoxLayout(dialog)
+        hint = QLabel(
+            tr("自動判定を上書きできます。順番が空欄なら巻番号から並べます。"), dialog
+        )
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+        series_label = QLabel(tr("シリーズ名"), dialog)
+        layout.addWidget(series_label)
+        series_edit = QLineEdit(entry.series_name or self.shelf_metadata.series_name(book), dialog)
+        series_edit.setAccessibleName(tr("シリーズ名"))
+        layout.addWidget(series_edit)
+        order_label = QLabel(tr("巻の順番"), dialog)
+        layout.addWidget(order_label)
+        order_edit = QLineEdit(
+            "" if entry.volume_order is None else str(entry.volume_order), dialog
+        )
+        order_edit.setPlaceholderText(tr("自動"))
+        order_edit.setAccessibleName(tr("巻の順番"))
+        layout.addWidget(order_edit)
+        hide_continue = QCheckBox(tr("「続きから」に表示しない"), dialog)
+        hide_continue.setChecked(entry.hide_from_continue)
+        layout.addWidget(hide_continue)
+        buttons = QDialogButtonBox(QDialogButtonBox.Cancel | QDialogButtonBox.Save, dialog)
+        buttons.rejected.connect(dialog.reject)
+        buttons.accepted.connect(dialog.accept)
+        layout.addWidget(buttons)
+        if dialog.exec() != QDialog.Accepted:
+            dialog.deleteLater()
+            return
+        raw_order = order_edit.text().strip()
+        try:
+            order = int(raw_order) if raw_order else None
+        except ValueError:
+            QMessageBox.warning(dialog, APP_NAME, tr("巻の順番は0以上の整数で入力してください。"))
+            dialog.deleteLater()
+            return
+        if order is not None and order < 0:
+            QMessageBox.warning(dialog, APP_NAME, tr("巻の順番は0以上の整数で入力してください。"))
+            dialog.deleteLater()
+            return
+        self.shelf_metadata.set_entry(
+            book.id,
+            ShelfEntry(
+                series_name=series_edit.text().strip() or None,
+                volume_order=order,
+                hide_from_continue=hide_continue.isChecked(),
+            ),
+        )
+        dialog.deleteLater()
+        self._refresh_book_view()
 
     def show_duplicate_candidates(self) -> None:
         groups = duplicate_candidates(book for book, _ in self._book_snapshot)
@@ -1066,6 +1328,12 @@ class BookshelfWindow(QMainWindow):
             recent_only=self._discovery_recent_only,
             reading_status=self._discovery_reading_status,
         )
+        if self._discovery_sort == BOOK_SORT_TITLE:
+            entries = series_ordered_entries(entries, self.shelf_metadata)
+        series_counts: dict[str, int] = {}
+        for book, _state in entries:
+            series = self.shelf_metadata.series_name(book)
+            series_counts[series] = series_counts.get(series, 0) + 1
         visible_ids = {book.id for book, _state in entries}
         self._updating_book_view = True
         signals_were_blocked = self.list_widget.blockSignals(True)
@@ -1074,11 +1342,15 @@ class BookshelfWindow(QMainWindow):
             self.list_widget.clear()
             for book, state in entries:
                 item = QListWidgetItem()
-                item.setData(Qt.UserRole + 1, (bookshelf_grid_label(book, state), bookshelf_label(book, state)))
+                series = self.shelf_metadata.series_name(book)
+                label = bookshelf_grid_label(book, state)
+                if series_counts[series] > 1 and series != book.title:
+                    label = f"{series}\n{label}"
+                item.setData(Qt.UserRole + 1, (label, bookshelf_label(book, state)))
                 self._visible_items[book.id] = item
                 self._decorate_availability(item, self._availability[book.id])
                 item.setTextAlignment(Qt.AlignHCenter | Qt.AlignTop)
-                item.setSizeHint(QSize(190, 292))
+                item.setSizeHint(self._shelf_grid_size)
                 icon = self._book_icon_cache.get(book.id)
                 if icon is not None:
                     item.setIcon(icon)
@@ -1113,6 +1385,7 @@ class BookshelfWindow(QMainWindow):
                     sort=self._discovery_sort_label(),
                 )
             )
+        self._update_continue_button()
         self.update_action_states()
 
     def update_action_states(self) -> None:
@@ -1292,7 +1565,7 @@ class BookshelfWindow(QMainWindow):
         message = QMessageBox(self)
         message.setWindowTitle(tr("キャッシュを削除"))
         message.setIcon(QMessageBox.Question)
-        message.setText(tr("PDF描画とAI補正のキャッシュを削除しますか？"))
+        message.setText(tr("PDF描画、画像補正、クラウド・NASの一時キャッシュを削除しますか？"))
         message.setInformativeText(tr("本棚、元ファイル、読書位置、しおりは削除しません。"))
         message.setStandardButtons(QMessageBox.Yes | QMessageBox.No)
         message.setDefaultButton(QMessageBox.No)
@@ -1432,7 +1705,9 @@ class BookshelfWindow(QMainWindow):
             self.register_total = 0
             self.register_done_count = 0
             return
-        path = self.register_queue.pop(0)
+        job = self.register_queue.pop(0)
+        self._opening_remote = isinstance(job, RemoteRegistration)
+        path = job.path if isinstance(job, RemoteRegistration) else job
         self.register_running = True
         self.update_action_states()
         position = self.register_done_count + 1
@@ -1440,11 +1715,15 @@ class BookshelfWindow(QMainWindow):
         self.status_label.setText(
             tr("取り込み中 {position}/{total}: {name}", position=position, total=total, name=path.name)
         )
-        threading.Thread(target=self._register_worker, args=(path,), daemon=True).start()
+        threading.Thread(target=self._register_worker, args=(job,), daemon=True).start()
 
-    def _register_worker(self, path: Path) -> None:
+    def _register_worker(self, path: Path | RemoteRegistration) -> None:
         worker_library = LibraryService.open(self.library.paths)
         try:
+            if isinstance(path, RemoteRegistration):
+                remote = worker_library.import_remote_books(path.path, path.identity, path.revision, path.title)
+                self.signals.register_done.emit(remote, None)
+                return
             books = worker_library.scanner.scan_many(path)
             self.signals.register_progress.emit(
                 books,
@@ -1466,6 +1745,7 @@ class BookshelfWindow(QMainWindow):
         self.register_running = False
         self.update_action_states()
         self.register_done_count += 1
+        remote, self._opening_remote = self._opening_remote, False
         if error is not None:
             self.status_label.setText(tr("登録失敗: {error}", error=error))
             self.start_next_register()
@@ -1483,6 +1763,8 @@ class BookshelfWindow(QMainWindow):
             self.status_label.setText(tr("登録しました: {label}", label=label))
             self.register_total = 0
             self.register_done_count = 0
+        if remote and books and self.active_reader is None and not self._closing:
+            self.open_book(books[0].id)
 
     def set_register_buttons_enabled(self, enabled: bool) -> None:
         self.add_file_button.setEnabled(enabled)
@@ -1529,6 +1811,21 @@ class BookshelfWindow(QMainWindow):
         read_action = QAction(tr("読む"), menu)
         read_action.triggered.connect(lambda: self.open_book(clicked_id))
         menu.addAction(read_action)
+        if len(target_ids) == 1:
+            book = self.library.books.get(clicked_id)
+            if book is not None:
+                series_action = QAction(tr("シリーズと順番を編集…"), menu)
+                series_action.triggered.connect(lambda: self.edit_book_series(book))
+                menu.addAction(series_action)
+                hidden = self.shelf_metadata.entry(clicked_id).hide_from_continue
+                continue_action = QAction(
+                    tr("「続きから」に表示する") if hidden else tr("「続きから」に表示しない"),
+                    menu,
+                )
+                continue_action.triggered.connect(
+                    lambda: self.set_hide_from_continue(book, not hidden)
+                )
+                menu.addAction(continue_action)
         if len(target_ids) == 1 and self._availability.get(clicked_id) == Availability.MISSING:
             book = self.library.books.get(clicked_id)
             if book is not None and external_image(book, self.library.paths.library_dir):
@@ -1550,6 +1847,18 @@ class BookshelfWindow(QMainWindow):
         delete_action.triggered.connect(lambda: self.delete_books(target_ids))
         menu.addAction(delete_action)
         return menu
+
+    def set_hide_from_continue(self, book: Book, hidden: bool) -> None:
+        entry = self.shelf_metadata.entry(book.id)
+        self.shelf_metadata.set_entry(
+            book.id,
+            ShelfEntry(
+                series_name=entry.series_name,
+                volume_order=entry.volume_order,
+                hide_from_continue=hidden,
+            ),
+        )
+        self._update_continue_button()
 
     def relink_book(self, book: Book) -> None:
         if self.register_running or self.active_reader is not None:
@@ -1635,6 +1944,7 @@ class BookshelfWindow(QMainWindow):
                 removed = False
             (deleted if removed else failed).append(book.title)
             if removed:
+                self.shelf_metadata.remove(book.id)
                 self._discovery_selected_ids.discard(book.id)
                 if self._discovery_current_id == book.id:
                     self._discovery_current_id = None
@@ -1786,7 +2096,9 @@ class BookshelfWindow(QMainWindow):
             self.status_label.setText(tr("画像が見つかりません: {source}", source=source))
             return
         state = self.library.reading_states.get(book.id)
-        next_book = next_book_after_reading(book.id, self.library.books.list_books())
+        next_book = next_book_after_reading(
+            book.id, self.library.books.list_books(), self.shelf_metadata
+        )
         reading_direction = state.reading_direction if state and state.reading_direction in {"rtl", "ltr"} else "rtl"
         cover_single = state.cover_single if state else True
         initial_page_layout = state.spread_mode if state and state.spread_mode in {"spread", "single"} else "spread"
@@ -1829,7 +2141,9 @@ class BookshelfWindow(QMainWindow):
                 window.vertical_reader.jump(state.page_index, fraction)
 
     def open_next_book_from_window(self, current_book_id: str, window: SpreadWindow) -> None:
-        next_book = next_book_after_reading(current_book_id, self.library.books.list_books())
+        next_book = next_book_after_reading(
+            current_book_id, self.library.books.list_books(), self.shelf_metadata
+        )
         if next_book is None:
             window.statusBar().showMessage(tr("次の巻はありません。"))
             return

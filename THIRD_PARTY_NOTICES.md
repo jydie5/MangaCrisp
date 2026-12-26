@@ -112,3 +112,7 @@ PySide6/Qtの正確なバージョン、対応ソース、動的リンクされ�
 MangaCrispは旧称RAIV for macとして[nalltama/RAIV](https://github.com/nalltama/RAIV)に着想を得た独立実装です。本家RAIVのコードをコピーしたforkではなく、本家の公式リリースでもありません。
 
 この文書は同梱物の由来とライセンス表示を記録するもので、法的助言ではありません。
+
+## Optional OpenCV fast reader filter
+
+The fast filter uses [opencv-python-headless](https://github.com/opencv/opencv-python) (MIT packaging, OpenCV under Apache-2.0) and [NumPy](https://github.com/numpy/numpy) (BSD-3-Clause). The versions and SHA-256 digests for each wheel are pinned in `uv.lock`. Packages that enable the filter must include the license and third-party notice files from both distributions, including the notices for their bundled libraries. No new manga content or model weights are part of this filter.

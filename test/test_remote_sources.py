@@ -1,0 +1,191 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from mangacrisp_app.remote_sources import (
+    REMOTE_DOWNLOAD_MAX_BYTES,
+    RemoteItem,
+    RemoteSource,
+    RemoteSourceError,
+    RemoteSourceStore,
+    WebDAVAuthenticationRequired,
+    WebDAVClient,
+    cached_revision_matches,
+    list_folder_items,
+    normalize_webdav_url,
+    remember_cached_revision,
+    remote_cache_path,
+    same_webdav_origin,
+)
+
+
+def _source(kind: str = "folder", location: str = "/tmp") -> RemoteSource:
+    return RemoteSource("a" * 32, kind, "Shelf", location)
+
+
+def test_webdav_url_is_https_only_and_has_no_embedded_secret() -> None:
+    assert normalize_webdav_url(" HTTPS://Example.test:443/books ") == "https://example.test/books/"
+    for unsafe in ("http://example.test/books", "https://user:pass@example.test/books", "https://example.test/books?a=1"):
+        with pytest.raises(RemoteSourceError):
+            normalize_webdav_url(unsafe)
+
+
+def test_webdav_same_origin_rejects_host_scheme_and_port_changes() -> None:
+    base = "https://files.example.test/dav/"
+    assert same_webdav_origin("https://files.example.test/dav/book.cbz", base)
+    assert not same_webdav_origin("https://other.example.test/dav/book.cbz", base)
+    assert not same_webdav_origin("http://files.example.test/dav/book.cbz", base)
+    assert not same_webdav_origin("https://files.example.test:444/dav/book.cbz", base)
+
+
+def test_authentication_failure_has_a_typed_error_not_a_localized_message(monkeypatch) -> None:
+    from urllib.error import HTTPError
+
+    client = WebDAVClient("https://files.example.test/dav/")
+    request = client._request("https://files.example.test/dav/book.cbz", "GET")
+    monkeypatch.setattr(
+        client._opener,
+        "open",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(HTTPError(request.full_url, 401, "Unauthorized", {}, None)),
+    )
+    with pytest.raises(WebDAVAuthenticationRequired):
+        client._open(request)
+
+
+def test_source_store_is_atomic_shape_and_never_accepts_unknown_fields(tmp_path: Path) -> None:
+    path = tmp_path / "remote-sources.json"
+    store = RemoteSourceStore(path)
+    store.save([_source("webdav", "https://example.test/dav/")])
+
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    assert payload == {
+        "sources": [{"id": "a" * 32, "kind": "webdav", "location": "https://example.test/dav/", "name": "Shelf"}],
+        "version": 1,
+    }
+    payload["sources"][0]["password"] = tmp_path.name
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    assert store.load() == [_source("webdav", "https://example.test/dav/")]
+
+
+def test_folder_listing_never_escapes_root_and_only_lists_supported_books(tmp_path: Path) -> None:
+    root = tmp_path / "mounted"
+    root.mkdir()
+    (root / "book.cbz").write_bytes(b"zip")
+    (root / "notes.txt").write_text("not a book", encoding="utf-8")
+    (root / "volume").mkdir()
+    source = _source(location=str(root))
+
+    items = list_folder_items(source)
+    assert [(item.title, item.is_directory) for item in items] == [("volume", True), ("book.cbz", False)]
+    with pytest.raises(RemoteSourceError):
+        list_folder_items(source, "../outside")
+
+
+def test_cache_path_is_namespaced_and_cannot_use_remote_path_for_traversal(tmp_path: Path) -> None:
+    item = RemoteItem("a" * 32, "folder/book.cbz", "book.cbz", False, "etag-a")
+    cache = remote_cache_path(tmp_path, item)
+    assert cache.parent.parent == tmp_path
+    assert cache.suffix == ".cbz"
+    assert "folder" not in cache.name
+    changed = remote_cache_path(tmp_path, RemoteItem(item.source_id, item.relative_path, item.title, False, "etag-b"))
+    assert changed == cache  # revisions replace the same reading-copy path
+
+
+def test_cached_revision_is_paired_with_stable_reading_copy(tmp_path: Path) -> None:
+    cache = tmp_path / "book.cbz"
+    cache.write_bytes(b"book")
+    remember_cached_revision(cache, "etag-a")
+    assert cached_revision_matches(cache, "etag-a")
+    assert not cached_revision_matches(cache, "etag-b")
+
+
+class _Response:
+    def __init__(self, body: bytes, url: str, headers: dict[str, str] | None = None) -> None:
+        self._body = body
+        self._offset = 0
+        self._url = url
+        self.headers = headers or {}
+        self.closed = False
+
+    def read(self, length: int = -1) -> bytes:
+        if length < 0:
+            length = len(self._body) - self._offset
+        result = self._body[self._offset : self._offset + length]
+        self._offset += len(result)
+        return result
+
+    def geturl(self) -> str:
+        return self._url
+
+    def close(self) -> None:
+        self.closed = True
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_args) -> None:
+        self.close()
+
+
+def test_webdav_listing_discards_cross_origin_and_unsupported_hrefs(monkeypatch) -> None:
+    body = b"""<?xml version='1.0'?><d:multistatus xmlns:d='DAV:'>
+      <d:response><d:href>/dav/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop></d:propstat></d:response>
+      <d:response><d:href>/dav/Book.cbz</d:href><d:propstat><d:prop><d:getetag>\"r1\"</d:getetag><d:getcontentlength>42</d:getcontentlength><d:resourcetype/></d:prop></d:propstat></d:response>
+      <d:response><d:href>https://evil.example/steal.cbz</d:href><d:propstat><d:prop><d:resourcetype/></d:prop></d:propstat></d:response>
+      <d:response><d:href>/dav/readme.txt</d:href><d:propstat><d:prop><d:resourcetype/></d:prop></d:propstat></d:response>
+    </d:multistatus>"""
+    client = WebDAVClient("https://files.example/dav/")
+    monkeypatch.setattr(client, "_open", lambda _request: _Response(body, "https://files.example/dav/"))
+
+    assert client.list() == [RemoteItem("", "Book.cbz", "Book.cbz", False, '"r1"', 42)]
+
+
+def test_download_rejects_oversized_content_before_writing(tmp_path: Path, monkeypatch) -> None:
+    client = WebDAVClient("https://files.example/dav/")
+    item = RemoteItem("a" * 32, "book.cbz", "book.cbz", False, "etag", REMOTE_DOWNLOAD_MAX_BYTES + 1)
+    monkeypatch.setattr(client, "_open", lambda _request: _Response(b"", "https://files.example/dav/book.cbz"))
+
+    with pytest.raises(RemoteSourceError):
+        client.download(item, tmp_path / "book.cbz")
+    assert not list(tmp_path.iterdir())
+
+
+def test_folder_browse_runs_through_dialog_worker_without_blocking(qapp, tmp_path: Path) -> None:
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QMainWindow
+
+    from mangacrisp_app.remote_sources import RemoteSourcesDialog
+
+    root = tmp_path / "mounted"
+    root.mkdir()
+    (root / "Book.cbz").write_bytes(b"zip")
+    window = QMainWindow()
+    window.library = SimpleNamespace(paths=SimpleNamespace(base_dir=tmp_path, cache_dir=tmp_path / "cache"))
+    window.open_remote_book = lambda *_args: None
+    dialog = RemoteSourcesDialog(window)
+    dialog.sources = [_source(location=str(root))]
+    dialog._reload_sources()
+    for _ in range(50):
+        QTest.qWait(10)
+        if dialog.item_list.count() == 1:
+            break
+    assert dialog.item_list.count() == 1
+    assert dialog.item_list.item(0).text() == "Book.cbz"
+    dialog.close()
+    for _ in range(50):
+        QTest.qWait(10)
+        if not dialog._workers:
+            break
+    assert not dialog._workers
+    window.close()
+
+
+def test_webdav_url_encodes_a_literal_hash_and_percent_in_japanese_folder() -> None:
+    client = WebDAVClient("https://books.example/本/")
+    assert client._url_for("vol #4%25.cbz") == "https://books.example/%E6%9C%AC/vol%20%234%2525.cbz"
+    with pytest.raises(RemoteSourceError):
+        client._url_for("../book.cbz")

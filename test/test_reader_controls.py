@@ -526,3 +526,52 @@ class ReaderControlsTests(ViewerWindowTestCase):
         QTest.keyClick(self.window.scale_spin, Qt.Key_Escape)
         self.assertFalse(self.window.reading_info_visible)
         self.assertFalse(self.window.is_closing)
+
+
+class PagePreviewAndPairingTests(ViewerWindowTestCase):
+    def test_preview_only_commits_on_release_and_cancels_when_closed(self):
+        self.window.set_page_layout("single")
+        self.window.toggle_reading_info()
+        slider = self.window.page_preview_slider
+        slider.setSliderDown(True)
+        slider.setValue(12)
+        self.assertEqual(self.window.index, 0)
+        self.assertEqual(self.window.preview_page_index, 11)
+        slider.setSliderDown(False)
+        self.assertEqual(self.window.index, 11)
+        slider.setSliderDown(True)
+        slider.setValue(4)
+        self.window.dismiss_reading_overlay()
+        slider.setSliderDown(False)
+        self.assertEqual(self.window.index, 11)
+
+    def test_section_changes_keep_later_boundary_and_agree_with_display(self):
+        self.window.jump_to_page(13)
+        self.window.shift_spread_segment(1)
+        self.window.jump_to_page(5)
+        self.window.shift_spread_segment(1)
+        self.assertEqual(self.window.spread_segment_starts, (5, 13))
+        self.assertEqual(self.window.visible_page_indexes(), [5, 6])
+        self.assertEqual(set(self.window.spread_pane_indexes()), {5, 6})
+        self.window.shift_spread_segment(-1)
+        self.assertEqual(self.window.visible_page_indexes(), [4, 5])
+        self.assertIn(13, self.window.spread_segment_starts)
+        self.window.reset_spread_alignment()
+        self.assertFalse(self.window.spread_segment_starts)
+
+
+class FastModeTests(ViewerWindowTestCase):
+    def test_fast_has_separate_cache_and_survives_original_comparison(self):
+        from mangacrisp_app import fast_correction
+        if not fast_correction.available():
+            self.skipTest("optional OpenCV")
+        window = self.window
+        current = window.current_parameter_key()
+        window.apply_preset(window.find_quality_preset("高速"), persist=False, request_prefetch=False)
+        self.assertNotEqual(current, window.current_parameter_key())
+        self.assertEqual(window.current_engine_settings(), {"model": "opencv", "scale": 2})
+        window.original_check.setChecked(True)
+        window.original_check.setChecked(False)
+        self.assertEqual(window.current_parameter_key(), fast_correction.FAST_KEY)
+        window.apply_preset(window.find_quality_preset("自然"), persist=False, request_prefetch=False)
+        self.assertEqual(window.current_parameter_key(), current)

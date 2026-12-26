@@ -1,0 +1,51 @@
+"""Non-destructive paper stock overlay for corrected reader pages."""
+
+from __future__ import annotations
+
+from PySide6.QtCore import QEvent, Qt
+from PySide6.QtGui import QColor, QPainter
+from PySide6.QtWidgets import QWidget
+
+from mangacrisp_app.page_turn import PAPER_TINT_COLORS
+
+
+class PaperSurfaceOverlay(QWidget):
+    """A mouse-through static stock layer; hidden for unfiltered original art."""
+
+    def __init__(self, viewport: QWidget) -> None:
+        super().__init__(viewport)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self.setAttribute(Qt.WA_TranslucentBackground, True)
+        self._tint = "neutral"
+        self._texture = True
+        self.setGeometry(viewport.rect())
+        viewport.installEventFilter(self)
+        self.show()
+
+    def set_appearance(self, *, tint: str, texture: bool, enabled: bool) -> None:
+        self._tint = tint if tint in PAPER_TINT_COLORS else "neutral"
+        self._texture = bool(texture)
+        self.setVisible(bool(enabled))
+        self.update()
+
+    def eventFilter(self, watched: object, event: QEvent) -> bool:
+        if watched is self.parentWidget() and event.type() == QEvent.Resize:
+            self.setGeometry(self.parentWidget().rect())
+        return super().eventFilter(watched, event)
+
+    def paintEvent(self, event) -> None:
+        del event
+        painter = QPainter(self)
+        try:
+            paper = PAPER_TINT_COLORS[self._tint]
+            if self._tint != "neutral":
+                painter.fillRect(self.rect(), QColor(paper.red(), paper.green(), paper.blue(), 18))
+            if self._texture:
+                painter.setPen(QColor(255, 255, 255, 13))
+                # Stable, sparse fibres: no frame-to-frame shimmer.
+                for index in range(72):
+                    x = (index * 89) % max(1, self.width())
+                    y = (index * 53) % max(1, self.height())
+                    painter.drawPoint(x, y)
+        finally:
+            painter.end()
