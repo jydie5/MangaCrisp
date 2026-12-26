@@ -6,6 +6,22 @@
   <img src="assets/mangacrisp-app-icon.png" width="160" alt="MangaCrisp アプリアイコン">
 </p>
 
+## 開発中のiPhone版
+
+「短く払うだけで、次のページへ進みたい」。実機で読んだときのこの感想から、フリックに必要な距離を短くしました。見開きの左右がずれたときは、中央をタップして1枚ずつ調整できます。
+
+MangaCrispは人とAIの共同開発です。人が実際に読んで、指の動きや目の疲れなど、気になった点を伝えます。AIと一緒に操作を見直し、コードとテストを更新して、もう一度手に取って確かめています。
+
+<p align="center">
+  <img src="docs/images/iphone/shelf.jpg" width="30%" alt="シリーズごとに並んだ本棚と続きから">
+  <img src="docs/images/iphone/turn.jpg" width="30%" alt="右下から紙をめくっている途中">
+  <img src="docs/images/iphone/panel.jpg" width="30%" alt="中央タップで開く読書パネル">
+</p>
+
+iPhone 17シミュレーターで撮影した開発画面です。iPhone版の一般配布はまだ始まっていません。作画・原作はDavid Revoy『Pepper&Carrot』（CC BY 4.0）。[撮影方法と作品の出典](docs/images/README.md#iphone-preview)
+
+## デスクトップ版の画面
+
 ![再配布可能なデモ作品だけを登録した新しい本棚](docs/images/ja/bookshelf.png)
 
 ![中央クリックで開く半透明の読書操作パネル](docs/images/ja/reader-controls.png)

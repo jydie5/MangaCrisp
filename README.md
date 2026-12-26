@@ -15,6 +15,22 @@ MangaCrisp began as RAIV for mac, an independent implementation inspired by
 [nalltama/RAIV](https://github.com/nalltama/RAIV). It is not an official release
 of the original RAIV project and now follows its own product direction.
 
+## iPhone development preview
+
+“I want to turn the page with a shorter flick.” That observation from reading on a real phone led us to shorten the gesture. If a spread falls out of alignment, a tap in the center lets you shift the pairing by one page.
+
+People and AI build MangaCrisp together. We read on real devices and describe what feels awkward, then work with AI to revise the interaction, implement it and write tests. The next round starts with a book in hand.
+
+<p align="center">
+  <img src="docs/images/iphone/shelf.jpg" width="30%" alt="Series shelf with Continue Reading">
+  <img src="docs/images/iphone/turn.jpg" width="30%" alt="A page held partway through a turn">
+  <img src="docs/images/iphone/panel.jpg" width="30%" alt="Reading controls opened with a center tap">
+</p>
+
+Captured in the iPhone 17 Simulator. The iPhone app is in development and has no public download yet. Artwork by David Revoy from *Pepper&Carrot* (CC BY 4.0). [Capture notes and artwork credits](docs/images/README.md#iphone-preview)
+
+## Desktop gallery
+
 ![Refreshed bookshelf containing only freely licensed demo comics](docs/images/bookshelf.png)
 
 ![On-demand translucent reading controls with shortcut badges](docs/images/reader-controls.png)
