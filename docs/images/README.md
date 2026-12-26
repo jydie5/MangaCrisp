@@ -59,3 +59,11 @@ AI補正は撮影時には実行せず、画面デザインを再現可能な形
 
 今回のギャラリーには未読／読書中／読了の状態と、生成したサンプルラベル・メモを表示しています。
 `bookmarks.png`と`bookmark-edit.png`も実際のしおり画面で、個人の記録は使用していません。
+
+## iPhone preview
+
+The Japanese screens in [iphone/](iphone/) show an unreleased native iOS build running on the iPhone 17 Simulator. A separate demo library contains only the three [redistributable archives](../../demo/). The gallery uses generated reading positions and the warm paper setting. The debug launch fixture holds the reader's own page curl partway through a turn for a repeatable capture. It also opens the ordinary reading panel. The images were resized and JPEG-compressed for the README. The timing visible in the panel is one simulator sample.
+
+開発中のiPhone版をiPhone 17シミュレーターで撮影しました。デモ用の本棚に収録した3冊と読書位置は撮影専用です。紙めくりはアプリの描画処理を途中で止めて撮影しています。画像は掲載用に縮小し、JPEGに変換しました。読書パネルの処理時間はシミュレーターでの一例です。
+
+Art and scenario by David Revoy, *Pepper&Carrot*, episodes 1–3. English proofreading by Amireeti and Alex Gryson. The screenshots include reader scaling, display tint and page deformation. [Original sources and attribution](../../demo/ATTRIBUTION.md) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
