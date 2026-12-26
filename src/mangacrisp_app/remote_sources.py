@@ -30,7 +30,7 @@ from mangacrisp_app.i18n import tr
 
 try:
     from PySide6.QtCore import QObject, QSize, Qt, Signal
-    from PySide6.QtGui import QIcon, QImage, QPixmap
+    from PySide6.QtGui import QIcon, QImage, QPixmap, QShortcut
     from PySide6.QtWidgets import (
         QDialog,
         QDialogButtonBox,
@@ -56,6 +56,12 @@ except ImportError:  # pragma: no cover - imported by non-GUI tooling only.
 REMOTE_SOURCE_STORE_VERSION = 1
 REMOTE_CACHE_MAX_BYTES = 8 * 1024 * 1024 * 1024
 REMOTE_DOWNLOAD_MAX_BYTES = 4 * 1024 * 1024 * 1024
+# A CBZ is normally read lazily after import, so an 8 GiB source does not
+# imply an equally large resident image set.  Other formats still use the
+# established transfer limit because their import paths can require full
+# extraction or rendering before reading begins.
+REMOTE_ZIP_DOWNLOAD_MAX_BYTES = 8 * 1024 * 1024 * 1024
+_REMOTE_ZIP_SUFFIXES = frozenset({".zip", ".cbz"})
 _SUPPORTED_BOOK_SUFFIXES = IMAGE_EXTENSIONS | {".pdf", ".zip", ".cbz", ".rar", ".cbr", ".7z", ".cb7"}
 
 
@@ -177,6 +183,12 @@ def _filename_from_relative(relative_path: str) -> str:
 
 def _is_supported_file(name: str) -> bool:
     return Path(name).suffix.lower() in _SUPPORTED_BOOK_SUFFIXES
+
+
+def remote_download_max_bytes(item: RemoteItem) -> int:
+    """Return the transfer cap for one remote book without trusting its size."""
+    suffix = Path(item.relative_path).suffix.lower()
+    return REMOTE_ZIP_DOWNLOAD_MAX_BYTES if suffix in _REMOTE_ZIP_SUFFIXES else REMOTE_DOWNLOAD_MAX_BYTES
 
 
 class RemoteSourceStore:
@@ -328,7 +340,8 @@ class WebDAVClient:
     ) -> Path:
         if item.is_directory:
             raise RemoteSourceError(tr("フォルダはダウンロードできません。"))
-        if item.size is not None and (item.size < 0 or item.size > REMOTE_DOWNLOAD_MAX_BYTES):
+        maximum_bytes = remote_download_max_bytes(item)
+        if item.size is not None and (item.size < 0 or item.size > maximum_bytes):
             raise RemoteSourceError(tr("リモートファイルが上限を超えています。"))
         destination.parent.mkdir(parents=True, exist_ok=True)
         # The suffix makes cleanup and ownership inspection unambiguous.  It is
@@ -350,7 +363,7 @@ class WebDAVClient:
                     expected = int(content_length) if content_length is not None else item.size
                 except ValueError:
                     expected = item.size
-                if expected is not None and (expected < 0 or expected > REMOTE_DOWNLOAD_MAX_BYTES):
+                if expected is not None and (expected < 0 or expected > maximum_bytes):
                     raise RemoteSourceError(tr("リモートファイルが上限を超えています。"))
                 with temporary.open("xb") as handle:
                     while True:
@@ -358,7 +371,7 @@ class WebDAVClient:
                         if not block:
                             break
                         received += len(block)
-                        if received > REMOTE_DOWNLOAD_MAX_BYTES:
+                        if received > maximum_bytes:
                             raise RemoteSourceError(tr("リモートファイルが上限を超えています。"))
                         handle.write(block)
                         if progress is not None and not progress(received, expected):
@@ -432,6 +445,8 @@ class _WorkerSignals(QObject):
     download_ready = Signal(int, object, object)
     download_failed = Signal(int, object)
     preview_ready = Signal(int, object)
+    range_preview_ready = Signal(int, int, object, int, int, object)
+    range_preview_failed = Signal(int, int)
     finished = Signal(int)
 
 
@@ -590,6 +605,69 @@ class _CredentialsDialog(QDialog):
         return WebDAVCredentials(username, password) if username or password else None
 
 
+class _RangePreviewDialog(QDialog):
+    """A cancellable download sheet with one verified remote page at a time."""
+
+    def __init__(self, parent: QWidget, previous, following, *, rtl: bool = True) -> None:  # type: ignore[no-untyped-def]
+        super().__init__(parent)
+        self.setWindowTitle(tr("ページ"))
+        self.setWindowModality(Qt.WindowModal)
+        self.setMinimumSize(380, 420)
+        layout = QVBoxLayout(self)
+        self.image = QLabel(self)
+        self.image.setAlignment(Qt.AlignCenter)
+        self.image.setMinimumHeight(280)
+        layout.addWidget(self.image, 1)
+        controls = QHBoxLayout()
+        self.previous = QPushButton(tr("前へ"), self)
+        self.previous.clicked.connect(previous)
+        self.page = QLabel("", self)
+        self.page.setMinimumWidth(72)
+        self.page.setAlignment(Qt.AlignCenter)
+        self.following = QPushButton(tr("次へ"), self)
+        self.following.clicked.connect(following)
+        self.left, self.right = (self.following, self.previous) if rtl else (self.previous, self.following)
+        for control in (self.left, self.page, self.right):
+            controls.addWidget(control)
+        QShortcut("Left", self, activated=self.left.click)
+        QShortcut("Right", self, activated=self.right.click)
+        layout.addLayout(controls)
+        self.progress = QLabel(tr("ダウンロード中…"), self)
+        self.progress.setAlignment(Qt.AlignCenter)
+        layout.addWidget(self.progress)
+        buttons = QDialogButtonBox(QDialogButtonBox.Cancel, self)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def mouseReleaseEvent(self, event) -> None:
+        if event.button() == Qt.LeftButton and self.image.geometry().contains(event.position().toPoint()):
+            fraction = (event.position().x() - self.image.x()) / max(self.image.width(), 1)
+            if fraction < 0.35:
+                self.left.click()
+            elif fraction > 0.65:
+                self.right.click()
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+    def show_page(self, image: QImage, page: int, count: int) -> None:
+        self.image.setPixmap(QPixmap.fromImage(image).scaled(620, 620, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        self.page.setText(f"{page + 1}/{count}")
+        self.previous.setEnabled(page > 0)
+        self.following.setEnabled(page + 1 < count)
+
+    def set_page_loading(self, loading: bool) -> None:
+        if loading:
+            self.previous.setEnabled(False)
+            self.following.setEnabled(False)
+
+    def set_progress(self, received: int, total: int | None) -> None:
+        suffix = f" {received // (1024 * 1024)} MB"
+        if total:
+            suffix += f" / {total // (1024 * 1024)} MB"
+        self.progress.setText(tr("ダウンロード中…") + suffix)
+
+
 class RemoteSourcesDialog(QDialog):
     """Minimal modal browser for read-only mounted folders and WebDAV shelves."""
 
@@ -606,11 +684,19 @@ class RemoteSourcesDialog(QDialog):
         self._browse_generation = 0
         self._workers: dict[int, threading.Thread] = {}
         self._pending_done: int | None = None
-        self._download_dialog: QProgressDialog | None = None
+        self._download_dialog: QProgressDialog | _RangePreviewDialog | None = None
         self._active_download_generation: int | None = None
         self._cancelled_downloads: set[int] = set()
         self._next_download_generation = -1
         self._stop_preview = threading.Event()
+        self._range_preview_session: object | None = None
+        self._range_preview_request = 0
+        self._range_preview_page: int | None = None
+        self._range_preview_count = 0
+        self._range_preview_loading = False
+        self._range_rtl = True
+        self._range_preview_manual_request: int | None = None
+        self._range_preview_manually_changed = False
         self._cover_request: tuple[int, str, threading.Event] | None = None
         self._worker_signals = _WorkerSignals(self)
         self._worker_signals.browse_ready.connect(self._browse_ready)
@@ -619,6 +705,8 @@ class RemoteSourcesDialog(QDialog):
         self._worker_signals.download_ready.connect(self._download_ready)
         self._worker_signals.download_failed.connect(self._download_failed)
         self._worker_signals.preview_ready.connect(self._preview_ready)
+        self._worker_signals.range_preview_ready.connect(self._range_preview_ready)
+        self._worker_signals.range_preview_failed.connect(self._range_preview_failed)
         self._worker_signals.finished.connect(self._worker_finished)
         self.setWindowTitle(tr("クラウド・NAS"))
         self.setMinimumSize(760, 480)
@@ -723,6 +811,7 @@ class RemoteSourcesDialog(QDialog):
             self._cover_request = None
         self.preview_label.clear()
         self.preview_label.setMaximumHeight(0)
+        self._clear_range_preview()
         item = self._selected_item()
         self.cover_button.setVisible(bool(
             self.current_source and self.current_source.kind == "webdav" and item and not item.is_directory
@@ -741,9 +830,8 @@ class RemoteSourcesDialog(QDialog):
         self._cover_request = (generation, item.identity, stop)
         self.status.setText(tr("表紙を確認中…"))
         threading.Thread(
-            target=self._preview_while_downloading,
-            args=(generation, source, item, self.credentials.get(source.id), stop,
-                  self._worker_signals, None, True),
+            target=self._preview_cover,
+            args=(generation, source, item, self.credentials.get(source.id), stop, self._worker_signals),
             name="MangaCrispRemoteCover", daemon=True,
         ).start()
 
@@ -762,6 +850,8 @@ class RemoteSourcesDialog(QDialog):
         # than terminating it avoids corrupting a partial download or crashing
         # if a user closes this modal while a server is responding.
         if self._workers:
+            self._stop_preview.set()
+            self._clear_range_preview()
             self._pending_done = result
             self.status.setText(tr("接続処理を終了しています…"))
             return
@@ -897,6 +987,8 @@ class RemoteSourcesDialog(QDialog):
         if source is None:
             return
         try:
+            if source.kind == "webdav" and self._open_verified_managed_zip(item):
+                return
             if source.kind == "folder":
                 root = Path(source.location).expanduser().resolve(strict=True)
                 candidate = (root / item.relative_path).resolve(strict=True)
@@ -919,11 +1011,36 @@ class RemoteSourcesDialog(QDialog):
         except (OSError, RemoteSourceError) as error:
             self.status.setText(str(error))
 
-    def _finish_open_item(self, item: RemoteItem, local_path: Path) -> None:
+    def _open_verified_managed_zip(self, item: RemoteItem) -> bool:
+        """Reuse a matching managed ZIP without issuing another WebDAV request."""
+        if not item.revision or not (item.revision.startswith('"') and item.revision.endswith('"')):
+            return False
+        digest = self.library.remote_digest(item.identity)
+        version = hashlib.sha256(item.revision.encode()).hexdigest()
+        source_uri = f"remote:{digest}/{version}"
+        books = getattr(self.library, "books", None)
+        finder = getattr(books, "get", None)
+        if not callable(finder):
+            return False
+        book = finder("remote:" + digest[:32])
+        if (book is not None and book.source_kind == "remote" and book.source_uri == source_uri
+                and book.file_kind in {"zip", "cbz"} and Path(book.local_path).is_file()):
+            opener = getattr(self.window, "open_book", None)
+            if callable(opener):
+                opener(book.id)
+                self.accept()
+                return True
+        return False
+
+    def _finish_open_item(self, item: RemoteItem, local_path: Path,
+                          preview_position: tuple[int, int] | None = None) -> None:
         opener = getattr(self.window, "open_remote_book", None)
         if not callable(opener):
             raise RemoteSourceError(tr("この版ではリモート本を開けません。"))
-        opener(local_path, item.identity, item.revision, item.title)
+        if preview_position is None:
+            opener(local_path, item.identity, item.revision, item.title)
+        else:
+            opener(local_path, item.identity, item.revision, item.title, preview_position=preview_position)
         self.accept()
 
     def _start_webdav_download(self, source: RemoteSource, item: RemoteItem, destination: Path) -> None:
@@ -957,40 +1074,97 @@ class RemoteSourcesDialog(QDialog):
         digest = self.library.remote_digest(item.identity)
         state = self.library.reading_states.get("remote:" + digest[:32])
         resume = state.page_index if state else None
+        self._range_rtl = state is None or state.reading_direction != "ltr"
+        self._range_preview_request += 1
+        request = self._range_preview_request
+        self._range_preview_loading = True
         threading.Thread(
-            target=self._preview_while_downloading,
+            target=self._start_range_preview,
             args=(generation, source, item, self.credentials.get(source.id), cancelled,
-                  self._worker_signals, resume),
+                  self._worker_signals, resume, request),
             name="MangaCrispRemotePreview", daemon=True,
         ).start()
 
     @staticmethod
-    def _preview_while_downloading(generation, source, item, credentials, cancelled, signals, resume, cover_only=False) -> None:
-        if cancelled.wait(0.05 if cover_only else 0.35):
+    def _preview_cover(generation, source, item, credentials, cancelled, signals) -> None:
+        if cancelled.wait(0.05):
             return
         try:
-            from PIL import Image
-
             from mangacrisp_app.remote_zip import WebDAVZipRangePreview
 
             reader = WebDAVZipRangePreview(WebDAVClient(source.location, credentials, timeout=6))
-            pages = reader.preview(item, resume_page_index=resume)
+            pages = reader.preview(item, maximum_pages=1)
             if not pages or cancelled.is_set():
                 return
-            with Image.open(io.BytesIO(pages[-1].data)) as page:
-                if page.width * page.height > 24_000_000:
-                    return
-                page.thumbnail((480, 520))
-                rgb = page.convert("RGB")
-                image = QImage(rgb.tobytes(), rgb.width, rgb.height, rgb.width * 3, QImage.Format_RGB888).copy()
+            image = RemoteSourcesDialog._range_preview_image(pages[0].data)
+            if image is None:
+                return
             if not cancelled.is_set():
                 signals.preview_ready.emit(generation, image)
-        except (RemoteSourceError, OSError, ValueError, RuntimeError, Image.DecompressionBombError):
-            if cover_only and not cancelled.is_set():
+        except (RemoteSourceError, OSError, ValueError, RuntimeError):
+            if not cancelled.is_set():
                 try:
                     signals.preview_ready.emit(generation, None)
                 except RuntimeError:
                     pass  # The dialog was already dismissed.
+
+    @staticmethod
+    def _start_range_preview(generation, source, item, credentials, cancelled, signals, resume, request) -> None:
+        if cancelled.wait(0.35):
+            return
+        try:
+            from mangacrisp_app.remote_zip import WebDAVZipRangePreview
+
+            session = WebDAVZipRangePreview(WebDAVClient(source.location, credentials, timeout=6)).open(item)
+            index = resume if resume is not None and 0 <= resume < session.page_count else 0
+            page = session.page(index)
+            image = RemoteSourcesDialog._range_preview_image(page.data)
+            if cancelled.is_set():
+                return
+            if image is None:
+                signals.range_preview_failed.emit(generation, request)
+                return
+            signals.range_preview_ready.emit(generation, request, session, index, session.page_count, image)
+        except (RemoteSourceError, OSError, ValueError, RuntimeError):
+            if not cancelled.is_set():
+                try:
+                    signals.range_preview_failed.emit(generation, request)
+                except RuntimeError:
+                    pass  # The dialog was already dismissed.
+
+    @staticmethod
+    def _load_range_preview_page(generation, request, session, index, cancelled, signals) -> None:
+        try:
+            if cancelled.is_set():
+                return
+            page = session.page(index)
+            image = RemoteSourcesDialog._range_preview_image(page.data)
+            if cancelled.is_set():
+                return
+            if image is None:
+                signals.range_preview_failed.emit(generation, request)
+                return
+            signals.range_preview_ready.emit(generation, request, session, index, session.page_count, image)
+        except (RemoteSourceError, OSError, ValueError, RuntimeError):
+            if not cancelled.is_set():
+                try:
+                    signals.range_preview_failed.emit(generation, request)
+                except RuntimeError:
+                    pass  # The dialog was already dismissed.
+
+    @staticmethod
+    def _range_preview_image(data: bytes) -> QImage | None:
+        from PIL import Image
+
+        try:
+            with Image.open(io.BytesIO(data)) as page:
+                if page.width * page.height > 24_000_000:
+                    return None
+                page.thumbnail((720, 950))
+                rgb = page.convert("RGB")
+                return QImage(rgb.tobytes(), rgb.width, rgb.height, rgb.width * 3, QImage.Format_RGB888).copy()
+        except Image.DecompressionBombError:
+            return None
 
     def _preview_ready(self, generation: int, image: QImage | None) -> None:
         if self._cover_request and self._cover_request[0] == generation:
@@ -1015,6 +1189,77 @@ class RemoteSourcesDialog(QDialog):
         self.preview_label.setPixmap(QPixmap.fromImage(image).scaledToHeight(min(image.height(), 260), Qt.SmoothTransformation))
         self.status.setText(tr("プレビューを表示中です。取得が終わると開きます。"))
 
+    def _clear_range_preview(self) -> None:
+        self._range_preview_request += 1
+        self._range_preview_session = None
+        self._range_preview_page = None
+        self._range_preview_count = 0
+        self._range_preview_loading = False
+        self._range_preview_manual_request = None
+        self._range_preview_manually_changed = False
+
+    def _request_range_preview(self, direction: int) -> None:
+        page = self._range_preview_page
+        session = self._range_preview_session
+        generation = self._active_download_generation
+        if page is None or session is None or generation is None or self._range_preview_loading:
+            return
+        target = page + direction
+        if not 0 <= target < self._range_preview_count:
+            return
+        self._range_preview_request += 1
+        request = self._range_preview_request
+        self._range_preview_loading = True
+        self._range_preview_manual_request = request
+        if isinstance(self._download_dialog, _RangePreviewDialog):
+            self._download_dialog.set_page_loading(True)
+        threading.Thread(
+            target=self._load_range_preview_page,
+            args=(generation, request, session, target, self._stop_preview, self._worker_signals),
+            name="MangaCrispRemotePreviewPage", daemon=True,
+        ).start()
+
+    def _range_preview_ready(self, generation: int, request: int, session: object,
+                             page: int, count: int, image: QImage) -> None:
+        if (generation != self._active_download_generation or generation in self._cancelled_downloads
+                or request != self._range_preview_request):
+            return
+        if self._range_preview_session is not None and session is not self._range_preview_session:
+            return
+        if not 0 <= page < count:
+            return
+        self._range_preview_session = session
+        self._range_preview_page = page
+        self._range_preview_count = count
+        self._range_preview_loading = False
+        if request == self._range_preview_manual_request:
+            self._range_preview_manually_changed = True
+        dialog = self._download_dialog
+        if not isinstance(dialog, _RangePreviewDialog):
+            if dialog is not None:
+                dialog.blockSignals(True)
+                dialog.close()
+                dialog.deleteLater()
+            dialog = _RangePreviewDialog(
+                self,
+                lambda: self._request_range_preview(-1),
+                lambda: self._request_range_preview(1),
+                rtl=self._range_rtl,
+            )
+            dialog.rejected.connect(lambda: self._cancel_download(generation, self._stop_preview))
+            self._download_dialog = dialog
+            dialog.show()
+        dialog.show_page(image, page, count)
+
+    def _range_preview_failed(self, generation: int, request: int) -> None:
+        if generation != self._active_download_generation or request != self._range_preview_request:
+            return
+        self._range_preview_loading = False
+        if isinstance(self._download_dialog, _RangePreviewDialog):
+            page = self._range_preview_page
+            self._download_dialog.previous.setEnabled(bool(page is not None and page > 0))
+            self._download_dialog.following.setEnabled(bool(page is not None and page + 1 < self._range_preview_count))
+
     def _cancel_download(self, generation: int, cancelled: threading.Event) -> None:
         self._cancelled_downloads.add(generation)
         cancelled.set()
@@ -1025,6 +1270,9 @@ class RemoteSourcesDialog(QDialog):
             return
         dialog = self._download_dialog
         if dialog is None:
+            return
+        if isinstance(dialog, _RangePreviewDialog):
+            dialog.set_progress(received, total)
             return
         if total and total <= 2_147_483_647:
             dialog.setRange(0, total)
@@ -1040,11 +1288,16 @@ class RemoteSourcesDialog(QDialog):
             self._close_download_dialog()
             self.status.setText(tr("ダウンロードを中止しました。"))
             return
+        preview_position: tuple[int, int] | None = None
+        if (self._range_preview_manually_changed and self._range_preview_page is not None
+                and self._range_preview_count > self._range_preview_page
+                and item.revision and item.revision.startswith('"')):
+            preview_position = (self._range_preview_page, self._range_preview_count)
         self._close_download_dialog()
         try:
             remember_cached_revision(local_path, item.revision)
             prune_remote_cache(self.library.paths.cache_dir / "remote-sources", keep=local_path)
-            self._finish_open_item(item, local_path)
+            self._finish_open_item(item, local_path, preview_position=preview_position)
         except (OSError, RemoteSourceError) as error:
             self.status.setText(str(error))
 
@@ -1057,10 +1310,12 @@ class RemoteSourcesDialog(QDialog):
     def _close_download_dialog(self) -> None:
         self._stop_preview.set()
         self.preview_label.clear()
-        if self._download_dialog is not None:
-            self._download_dialog.close()
-            self._download_dialog.deleteLater()
-            self._download_dialog = None
+        self._clear_range_preview()
+        dialog, self._download_dialog = self._download_dialog, None
+        if dialog is not None:
+            dialog.blockSignals(True)
+            dialog.close()
+            dialog.deleteLater()
         self._active_download_generation = None
 
 

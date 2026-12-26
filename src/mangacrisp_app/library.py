@@ -24,6 +24,7 @@ from mangacrisp_app.branding import (
 )
 
 from .archive_utils import (
+    ArchiveImageMember,
     ArchiveVolumeGroup,
     archive_display_name,
     collect_folder_images,
@@ -37,12 +38,23 @@ from .archive_utils import (
     list_archive_image_members,
     natural_sort_key,
 )
-from .page_provider import PdfPageList, is_pdf, pdf_page_count, pdf_source_key
+from .page_provider import (
+    PdfPageList,
+    is_pdf,
+    open_zip_pages_for_viewer,
+    pdf_page_count,
+    pdf_source_key,
+)
 
 CURRENT_SCHEMA_VERSION = 1
 MAX_BOOKMARK_LABEL_LENGTH = 1024
 MAX_BOOKMARK_NOTE_LENGTH = 4096
 MANUAL_READING_STATUSES = frozenset({"unread", "completed"})
+# ZIP/CBZ files above this size are kept as one verified managed archive. The
+# reader already opens these through LazyZipPageList, so extracting every page
+# during import would create an unnecessary second full copy.
+LARGE_ZIP_STREAM_THRESHOLD_BYTES = 128 * 1024 * 1024
+LARGE_ZIP_EXPANDED_THRESHOLD_BYTES = 1_500 * 1024 * 1024
 _INTERRUPTED_IMPORT_DIRECTORY = re.compile(
     r"^\.(?P<book_name>.+)\.(?P<kind>import|backup)-[0-9a-f]{32}$"
 )
@@ -1046,6 +1058,28 @@ class LibraryImportService:
                 ),
                 updated,
             )
+        if book.file_kind in {"zip", "cbz"} and not group_key:
+            members = list_archive_image_members(original_path)
+            if _should_stream_zip_import(original_path, members):
+                self._verify_zip_image_members(original_path, members)
+                cover_path = self._generate_zip_cover(original_path, cover_dir)
+                updated = book.with_updates(
+                    local_path=str(original_path),
+                    file_kind=book.file_kind,
+                    page_count=len(members),
+                    cover_thumbnail_path=str(cover_path) if cover_path else book.cover_thumbnail_path,
+                )
+                return (
+                    ImportResult(
+                        book_id=book.id,
+                        book_dir=book_dir,
+                        original_path=original_path,
+                        pages_dir=pages_dir,
+                        page_paths=[],
+                        page_count=len(members),
+                    ),
+                    updated,
+                )
         if book.file_kind in {"zip", "cbz"}:
             page_paths = self._extract_zip_pages(original_path, pages_dir, member_names=member_names)
         elif book.file_kind in {"rar", "cbr"}:
@@ -1072,6 +1106,38 @@ class LibraryImportService:
             ),
             updated,
         )
+
+    def _verify_zip_image_members(
+        self, archive_path: Path, members: list[ArchiveImageMember]
+    ) -> None:
+        """Stream every accepted page to EOF so zipfile verifies its CRC.
+
+        The archive remains in the unpublishable staging directory until this
+        completes. Metadata validation has already checked path, count, member
+        size and compression ratio through ``list_archive_image_members``.
+        """
+        expected = {archive_display_name(member.name) for member in members}
+        verified = 0
+        with zipfile.ZipFile(archive_path) as archive:
+            for info in archive.infolist():
+                if info.is_dir() or archive_display_name(info.filename) not in expected:
+                    continue
+                # Reading through ZIPExtFile to EOF performs the standard ZIP
+                # CRC check without materializing any page on disk.
+                with archive.open(info) as source:
+                    while source.read(1024 * 1024):
+                        pass
+                verified += 1
+        if verified != len(members):
+            raise RuntimeError("archive image listing changed while importing")
+
+    def _generate_zip_cover(self, archive_path: Path, cover_dir: Path) -> Path | None:
+        pages, temporary_dir = open_zip_pages_for_viewer(archive_path)
+        try:
+            return self._generate_cover([pages[0]] if pages else [], cover_dir)
+        finally:
+            if temporary_dir is not None:
+                shutil.rmtree(temporary_dir, ignore_errors=True)
 
     def _generate_cover(self, page_paths: list[Path], cover_dir: Path) -> Path | None:
         if not page_paths:
@@ -1316,6 +1382,19 @@ def archive_member_names_for_group(archive_path: Path, group_key: str) -> set[st
     if not group_key:
         return {member.name for member in list_archive_image_members(archive_path)}
     raise RuntimeError(f"archive group not found: {group_key}")
+
+
+def _should_stream_zip_import(
+    archive_path: Path, members: list[ArchiveImageMember]
+) -> bool:
+    """Choose the lazy managed-ZIP representation before any extraction."""
+    try:
+        if archive_path.stat().st_size >= LARGE_ZIP_STREAM_THRESHOLD_BYTES:
+            return True
+    except OSError:
+        raise RuntimeError(f"could not inspect archive size: {archive_path}")
+    expanded = sum(max(0, int(member.size or 0)) for member in members)
+    return expanded > LARGE_ZIP_EXPANDED_THRESHOLD_BYTES
 
 
 def managed_book_dir_for_book(book: Book, library_dir: Path) -> Path:

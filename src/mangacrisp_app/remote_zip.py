@@ -10,15 +10,22 @@ import struct
 import zlib
 from dataclasses import dataclass
 
-from .archive_utils import natural_sort_key
-from .remote_sources import RemoteItem, RemoteSourceError, WebDAVClient
+from .archive_utils import is_archive_image_member, natural_sort_key
+from .remote_sources import (
+    REMOTE_ZIP_DOWNLOAD_MAX_BYTES,
+    RemoteItem,
+    RemoteSourceError,
+    WebDAVClient,
+)
 
-MAX_ARCHIVE_BYTES = 750 * 1024 * 1024
+# This protects only the whole-archive identity asserted by a range response.
+# Every actual response remains bounded to a tail, central directory, local
+# header, or one page, and per-page limits below remain unchanged.
+MAX_ARCHIVE_BYTES = REMOTE_ZIP_DOWNLOAD_MAX_BYTES
 MAX_CENTRAL_DIRECTORY_BYTES = 8 * 1024 * 1024
 MAX_ENTRY_BYTES = 80 * 1024 * 1024
 MAX_COMPRESSED_PAGE_BYTES = 16 * 1024 * 1024
 MAX_ENTRIES = 4_000
-_IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif", ".tif", ".tiff", ".avif"}
 
 
 class RemoteZipRangeUnavailable(RemoteSourceError):
@@ -44,13 +51,34 @@ class _Entry:
     offset: int
 
 
+@dataclass(frozen=True)
+class RemoteZipPreviewSession:
+    """One validated, memory-only ZIP index for short-lived range previews."""
+
+    reader: WebDAVZipRangePreview
+    item: RemoteItem
+    total: int
+    pages: tuple[_Entry, ...]
+
+    @property
+    def page_count(self) -> int:
+        return len(self.pages)
+
+    def page(self, index: int) -> RemoteZipPreviewPage:
+        if not 0 <= index < self.page_count:
+            raise RemoteZipRangeUnavailable("ページ番号が範囲外です。")
+        entry = self.pages[index]
+        return RemoteZipPreviewPage(entry.name, index, self.reader._extract(self.item, entry, self.total))
+
+
 class WebDAVZipRangePreview:
     """Read first/resume images from a non-ZIP64 CBZ via verified ranges."""
 
     def __init__(self, client: WebDAVClient) -> None:
         self.client = client
 
-    def preview(self, item: RemoteItem, *, resume_page_index: int | None = None, maximum_pages: int = 2) -> list[RemoteZipPreviewPage]:
+    def open(self, item: RemoteItem) -> RemoteZipPreviewSession:
+        """Verify an archive once, then permit one bounded request per page."""
         if item.is_directory or not item.relative_path.lower().endswith((".zip", ".cbz")):
             raise RemoteZipRangeUnavailable("ZIP/CBZ の範囲プレビューに対応していません。")
         if item.size is not None and not 0 < item.size <= MAX_ARCHIVE_BYTES:
@@ -67,16 +95,17 @@ class WebDAVZipRangePreview:
             raise RemoteZipRangeUnavailable("ZIP の中央ディレクトリが上限を超えています。")
         directory, _ = self._range(item, directory_offset, directory_offset + directory_size - 1)
         entries = self._entries(directory, count)
-        pages = sorted((entry for entry in entries if entry.name.lower().endswith(tuple(_IMAGE_SUFFIXES))), key=lambda entry: natural_sort_key(entry.name))
+        pages = tuple(sorted((entry for entry in entries if is_archive_image_member(entry.name) and not entry.name.endswith("/")), key=lambda entry: natural_sort_key(entry.name)))
         if not pages:
             raise RemoteZipRangeUnavailable("画像ページがありません。")
+        return RemoteZipPreviewSession(self, item, total, pages)
+
+    def preview(self, item: RemoteItem, *, resume_page_index: int | None = None, maximum_pages: int = 2) -> list[RemoteZipPreviewPage]:
+        session = self.open(item)
         indexes = [0]
-        if resume_page_index is not None and 0 <= resume_page_index < len(pages) and resume_page_index not in indexes:
+        if resume_page_index is not None and 0 <= resume_page_index < session.page_count and resume_page_index not in indexes:
             indexes.append(resume_page_index)
-        result: list[RemoteZipPreviewPage] = []
-        for index in indexes[:max(1, maximum_pages)]:
-            result.append(RemoteZipPreviewPage(pages[index].name, index, self._extract(item, pages[index], total)))
-        return result
+        return [session.page(index) for index in indexes[:max(1, maximum_pages)]]
 
     def _range(self, item: RemoteItem, start: int, end: int | None) -> tuple[bytes, int]:
         request = self.client._request(self.client._url_for(item.relative_path), "GET")
@@ -88,7 +117,7 @@ class WebDAVZipRangePreview:
             if response.status != 206:
                 raise RemoteZipRangeUnavailable("この接続先は範囲取得に対応していません。")
             received_revision = response.headers.get("ETag")
-            if item.revision and received_revision is not None and received_revision != item.revision:
+            if item.revision and received_revision != item.revision:
                 raise RemoteZipRangeUnavailable("リモート本が更新されました。")
             content_range = response.headers.get("Content-Range", "")
             parsed = self._content_range(content_range)

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -8,6 +9,7 @@ import pytest
 
 from mangacrisp_app.remote_sources import (
     REMOTE_DOWNLOAD_MAX_BYTES,
+    REMOTE_ZIP_DOWNLOAD_MAX_BYTES,
     RemoteItem,
     RemoteSource,
     RemoteSourceError,
@@ -19,6 +21,7 @@ from mangacrisp_app.remote_sources import (
     normalize_webdav_url,
     remember_cached_revision,
     remote_cache_path,
+    remote_download_max_bytes,
     same_webdav_origin,
 )
 
@@ -146,7 +149,24 @@ def test_webdav_listing_discards_cross_origin_and_unsupported_hrefs(monkeypatch)
 
 def test_download_rejects_oversized_content_before_writing(tmp_path: Path, monkeypatch) -> None:
     client = WebDAVClient("https://files.example/dav/")
-    item = RemoteItem("a" * 32, "book.cbz", "book.cbz", False, "etag", REMOTE_DOWNLOAD_MAX_BYTES + 1)
+    item = RemoteItem("a" * 32, "book.pdf", "book.pdf", False, "etag", REMOTE_DOWNLOAD_MAX_BYTES + 1)
+    monkeypatch.setattr(client, "_open", lambda _request: _Response(b"", "https://files.example/dav/book.pdf"))
+
+    with pytest.raises(RemoteSourceError):
+        client.download(item, tmp_path / "book.pdf")
+    assert not list(tmp_path.iterdir())
+
+
+def test_zip_and_cbz_use_the_larger_transfer_cap_only() -> None:
+    five_gib = 5 * 1024 * 1024 * 1024
+    assert remote_download_max_bytes(RemoteItem("s", "book.cbz", "book.cbz", False, size=five_gib)) == REMOTE_ZIP_DOWNLOAD_MAX_BYTES
+    assert remote_download_max_bytes(RemoteItem("s", "book.ZIP", "book.ZIP", False, size=five_gib)) == REMOTE_ZIP_DOWNLOAD_MAX_BYTES
+    assert remote_download_max_bytes(RemoteItem("s", "book.pdf", "book.pdf", False, size=five_gib)) == REMOTE_DOWNLOAD_MAX_BYTES
+
+
+def test_webdav_rejects_zip_beyond_eight_gib_before_creating_a_partial_file(tmp_path: Path, monkeypatch) -> None:
+    client = WebDAVClient("https://files.example/dav/")
+    item = RemoteItem("a" * 32, "book.cbz", "book.cbz", False, "etag", REMOTE_ZIP_DOWNLOAD_MAX_BYTES + 1)
     monkeypatch.setattr(client, "_open", lambda _request: _Response(b"", "https://files.example/dav/book.cbz"))
 
     with pytest.raises(RemoteSourceError):
@@ -223,6 +243,79 @@ def test_cover_preview_is_explicit_and_stale_results_cannot_replace_selection(qa
         dialog._preview_ready(-4, image)
         assert not dialog.item_list.currentItem().icon().isNull()
         assert dialog.status.text() == second.title
+    finally:
+        dialog.close()
+        window.close()
+
+
+def test_download_range_preview_ignores_late_or_cancelled_pages(qapp, tmp_path: Path):
+    from PySide6.QtGui import QColor, QImage
+    from PySide6.QtWidgets import QMainWindow
+
+    from mangacrisp_app.remote_sources import RemoteSourcesDialog
+
+    window = QMainWindow()
+    window.library = SimpleNamespace(paths=SimpleNamespace(base_dir=tmp_path, cache_dir=tmp_path / "cache"))
+    dialog = RemoteSourcesDialog(window)
+    image = QImage(80, 110, QImage.Format_RGB32)
+    image.fill(QColor("green"))
+    session = object()
+    try:
+        dialog._active_download_generation = -7
+        dialog._range_preview_request = 4
+        dialog._range_preview_ready(-7, 3, session, 0, 3, image)
+        assert dialog._range_preview_session is None
+
+        dialog._range_preview_ready(-7, 4, session, 1, 3, image)
+        assert dialog._range_preview_session is session
+        assert dialog._range_preview_page == 1
+        assert dialog._download_dialog.page.text() == "2/3"
+        assert dialog._download_dialog.previous.isEnabled()
+        assert dialog._download_dialog.following.isEnabled()
+
+        dialog._cancelled_downloads.add(-7)
+        dialog._range_preview_request = 5
+        dialog._range_preview_ready(-7, 5, session, 2, 3, image)
+        assert dialog._range_preview_page == 1
+        assert dialog._download_dialog.page.text() == "2/3"
+    finally:
+        dialog._close_download_dialog()
+        dialog.close()
+        window.close()
+
+
+def test_webdav_reopens_matching_managed_zip_without_a_second_download(qapp, tmp_path: Path):
+    from PySide6.QtWidgets import QMainWindow
+
+    from mangacrisp_app.remote_sources import RemoteSourcesDialog
+
+    archive = tmp_path / "managed.cbz"
+    archive.write_bytes(b"zip")
+    source = _source("webdav", "https://books.example/dav/")
+    item = RemoteItem(source.id, "book.cbz", "book.cbz", False, '"r1"', 10)
+    digest = hashlib.sha256((item.identity + "\0").encode()).hexdigest()
+    version = hashlib.sha256(item.revision.encode()).hexdigest()
+    book_id = "remote:" + digest[:32]
+    managed = SimpleNamespace(
+        id=book_id,
+        source_kind="remote",
+        source_uri=f"remote:{digest}/{version}",
+        file_kind="cbz",
+        local_path=str(archive),
+    )
+    opened: list[str] = []
+    window = QMainWindow()
+    window.library = SimpleNamespace(
+        paths=SimpleNamespace(base_dir=tmp_path, cache_dir=tmp_path / "cache"),
+        books=SimpleNamespace(get=lambda candidate: managed if candidate == book_id else None),
+        remote_digest=lambda value: hashlib.sha256((value + "\0").encode()).hexdigest(),
+    )
+    window.open_book = opened.append
+    dialog = RemoteSourcesDialog(window)
+    dialog.current_source = source
+    try:
+        dialog._open_item(item)
+        assert opened == [book_id]
     finally:
         dialog.close()
         window.close()

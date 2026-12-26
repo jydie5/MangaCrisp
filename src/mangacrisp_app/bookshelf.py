@@ -9,6 +9,7 @@ import time
 import unicodedata
 from collections.abc import Iterable
 from dataclasses import dataclass
+from hashlib import sha256
 from pathlib import Path
 
 from mangacrisp_app.archive_utils import is_image, natural_sort_key
@@ -630,6 +631,57 @@ class RemoteRegistration:
     identity: str
     revision: str | None
     title: str
+    preview_position: tuple[int, int] | None = None
+
+    def matches(self, book: Book) -> bool:
+        """Only a complete single volume at the requested strong revision."""
+        if not self.revision or not (self.revision.startswith('"') and self.revision.endswith('"')):
+            return False
+        digest = LibraryService.remote_digest(self.identity)
+        version = sha256(self.revision.encode()).hexdigest()
+        return (
+            book.source_kind == "remote"
+            and book.id == "remote:" + digest[:32]
+            and book.source_uri == f"remote:{digest}/{version}"
+        )
+
+    def reading_page(self, books: list[Book]) -> int | None:
+        if self.preview_position is None or len(books) != 1 or not self.matches(books[0]):
+            return None
+        page, count = self.preview_position
+        return page if count == books[0].page_count and 0 <= page < count else None
+
+    def discard_staged_zip(self, library: LibraryService, books: list[Book]) -> None:
+        """Retire only our exact WebDAV staging file after a managed copy exists."""
+        from mangacrisp_app.remote_sources import (
+            RemoteItem,
+            _revision_path,
+            cached_revision_matches,
+            remote_cache_path,
+        )
+
+        if len(books) != 1 or books[0].file_kind not in {"zip", "cbz"} or not self.matches(books[0]):
+            return
+        parts = self.identity.split(":", 2)
+        if len(parts) != 3 or parts[0] != "remote":
+            return
+        root = library.paths.cache_dir / "remote-sources"
+        item = RemoteItem(parts[1], parts[2], self.title, False, self.revision)
+        expected = remote_cache_path(root, item)
+        if self.path != expected or self.path.is_symlink() or self.path.parent.is_symlink() or root.is_symlink():
+            return
+        target = Path(books[0].local_path)
+        try:
+            if not target.resolve().is_relative_to(library.paths.library_dir.resolve()):
+                return
+            if (not target.is_file() or not cached_revision_matches(expected, self.revision)
+                    or target.samefile(expected) or target.stat().st_size != expected.stat().st_size):
+                return
+            expected.unlink()
+            _revision_path(expected).unlink(missing_ok=True)
+        except OSError:
+            # A cache miss or concurrent eviction cannot invalidate the import.
+            return
 
 
 class BookshelfWindow(QMainWindow):
@@ -647,7 +699,8 @@ class BookshelfWindow(QMainWindow):
         self.capture_windows_hidden = False
         self.suppress_reader_return = False
         self.register_queue: list[Path | RemoteRegistration] = []
-        self._opening_remote = False
+        self._opening_remote: RemoteRegistration | None = None
+        self._preview_page: int | None = None
         self.register_total = 0
         self.register_done_count = 0
         self.register_running = False
@@ -1078,6 +1131,7 @@ class BookshelfWindow(QMainWindow):
     def open_remote_book(
         self, local_path: Path | str, identity: str | None = None,
         revision: str | None = None, title: str | None = None,
+        *, preview_position: tuple[int, int] | None = None,
     ) -> None:
         """Queue a remote import on the existing worker and open it once committed."""
         path = Path(local_path)
@@ -1087,7 +1141,7 @@ class BookshelfWindow(QMainWindow):
         if not identity:
             self.enqueue_register_paths([path])
             return
-        self.register_queue.append(RemoteRegistration(path, identity, revision, title or path.name))
+        self.register_queue.append(RemoteRegistration(path, identity, revision, title or path.name, preview_position))
         self.register_total += 1
         self.start_next_register()
 
@@ -1706,7 +1760,7 @@ class BookshelfWindow(QMainWindow):
             self.register_done_count = 0
             return
         job = self.register_queue.pop(0)
-        self._opening_remote = isinstance(job, RemoteRegistration)
+        self._opening_remote = job if isinstance(job, RemoteRegistration) else None
         path = job.path if isinstance(job, RemoteRegistration) else job
         self.register_running = True
         self.update_action_states()
@@ -1722,6 +1776,7 @@ class BookshelfWindow(QMainWindow):
         try:
             if isinstance(path, RemoteRegistration):
                 remote = worker_library.import_remote_books(path.path, path.identity, path.revision, path.title)
+                path.discard_staged_zip(worker_library, remote)
                 self.signals.register_done.emit(remote, None)
                 return
             books = worker_library.scanner.scan_many(path)
@@ -1745,7 +1800,7 @@ class BookshelfWindow(QMainWindow):
         self.register_running = False
         self.update_action_states()
         self.register_done_count += 1
-        remote, self._opening_remote = self._opening_remote, False
+        remote, self._opening_remote = self._opening_remote, None
         if error is not None:
             self.status_label.setText(tr("登録失敗: {error}", error=error))
             self.start_next_register()
@@ -1764,7 +1819,7 @@ class BookshelfWindow(QMainWindow):
             self.register_total = 0
             self.register_done_count = 0
         if remote and books and self.active_reader is None and not self._closing:
-            self.open_book(books[0].id)
+            self.open_book(books[0].id, preview_page=remote.reading_page(books))
 
     def set_register_buttons_enabled(self, enabled: bool) -> None:
         self.add_file_button.setEnabled(enabled)
@@ -2043,12 +2098,13 @@ class BookshelfWindow(QMainWindow):
         hint_timer.start(10000)
         self._show_reader(window, tr("画質比較デモ"))
 
-    def open_book(self, book_id: str, fullscreen: bool = False) -> None:
+    def open_book(self, book_id: str, fullscreen: bool = False, *, preview_page: int | None = None) -> None:
         self._cancel_open()
         book = self.library.books.get(book_id)
         if book is None:
             self.status_label.setText(tr("本が見つかりません。"))
             return
+        self._preview_page = preview_page
         self._pending_open = (book, fullscreen, time.monotonic() + 10)
         self._open_scan.replace([book])
         self.status_label.setText(tr("確認中"))
@@ -2062,6 +2118,7 @@ class BookshelfWindow(QMainWindow):
             self._resume_page = None
             self.status_label.clear()
         self._pending_open = None
+        self._preview_page = None
         self._open_scan.replace([])
 
     def _finish_open_check(self) -> None:
@@ -2072,6 +2129,7 @@ class BookshelfWindow(QMainWindow):
         result = results.get(book.id)
         if result is None and time.monotonic() < deadline:
             return
+        preview_page = self._preview_page
         self._cancel_open()
         self.status_label.clear()
         if self.library.books.get(book.id) != book:
@@ -2103,6 +2161,8 @@ class BookshelfWindow(QMainWindow):
         cover_single = state.cover_single if state else True
         initial_page_layout = state.spread_mode if state and state.spread_mode in {"spread", "single"} else "spread"
         initial_page_index = state.page_index if state else 0
+        if preview_page is not None and 0 <= preview_page < len(pages):
+            initial_page_index = preview_page
         initial_quality_preset = state.correction_preset if state else None
         self.close_active_reader(return_to_bookshelf=False)
         window = SpreadWindow(
@@ -2138,7 +2198,7 @@ class BookshelfWindow(QMainWindow):
             fraction = self.library.reading_states.vertical_fraction(book.id)
             if fraction is not None and 0 <= state.page_index < len(pages):
                 window.select_page_layout("vertical")
-                window.vertical_reader.jump(state.page_index, fraction)
+                window.vertical_reader.jump(initial_page_index, fraction if initial_page_index == state.page_index else 0.0)
 
     def open_next_book_from_window(self, current_book_id: str, window: SpreadWindow) -> None:
         next_book = next_book_after_reading(
