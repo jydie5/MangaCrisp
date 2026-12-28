@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import argparse
 import importlib.metadata
+import json
 import platform
 import plistlib
 import shutil
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 from fetch_realcugan import ensure_realcugan, fetch_license_files, write_provenance
@@ -79,14 +81,34 @@ def build_app_icon() -> Path:
     return APP_ICON
 
 
-def copy_runtime_license_files(destination: Path) -> int:
+def copy_runtime_license_files(destination: Path, *, fast: bool = False) -> int:
     copied = 0
-    for package_name in RUNTIME_DISTRIBUTIONS:
+    packages = RUNTIME_DISTRIBUTIONS
+    if fast:
+        packages += ("numpy", "opencv-python-headless")
+        lock = tomllib.loads((ROOT_DIR / "uv.lock").read_text(encoding="utf-8"))
+        releases = {}
+        for name in ("numpy", "opencv-python-headless"):
+            version = importlib.metadata.version(name)
+            package = next((p for p in lock["package"] if p["name"] == name and p["version"] == version), None)
+            if not package:
+                raise RuntimeError(f"{name} {version} is not pinned in uv.lock")
+            wheel_metadata = importlib.metadata.distribution(name).read_text("WHEEL") or ""
+            tags = [line.removeprefix("Tag: ") for line in wheel_metadata.splitlines()
+                    if line.startswith("Tag: ") and "macosx" in line]
+            wheels = [w for w in package["wheels"]
+                      if any(w["url"].endswith(f"-{tag}.whl") for tag in tags)]
+            if not wheels or not all(w["hash"].startswith("sha256:") for w in wheels):
+                raise RuntimeError(f"No pinned macOS wheel for {name}")
+            releases[name] = {"version": version, "macos_wheels": wheels}
+        (destination / "OpenCV-provenance.json").write_text(json.dumps(releases, indent=2) + "\n", encoding="utf-8")
+    for package_name in packages:
         distribution = importlib.metadata.distribution(package_name)
         license_paths = [
             path
             for path in distribution.files or []
             if any(part in str(path).lower() for part in ("license", "copying", "notice"))
+            and path.suffix.lower() != ".xml"
         ]
         if not license_paths:
             raise RuntimeError(f"no license file found for runtime dependency: {package_name}")
@@ -122,7 +144,7 @@ def write_qt_source_notice(destination: Path) -> None:
     )
 
 
-def prepare_license_files(engine_dir: Path | None) -> Path | None:
+def prepare_license_files(engine_dir: Path | None, *, fast: bool = False) -> Path | None:
     shutil.rmtree(LICENSES_DIR, ignore_errors=True)
     LICENSES_DIR.mkdir(parents=True, exist_ok=True)
     copied = 0
@@ -134,7 +156,7 @@ def prepare_license_files(engine_dir: Path | None) -> Path | None:
     if third_party_notices.exists():
         shutil.copy2(third_party_notices, LICENSES_DIR / "THIRD_PARTY_NOTICES.md")
         copied += 1
-    copied += copy_runtime_license_files(LICENSES_DIR)
+    copied += copy_runtime_license_files(LICENSES_DIR, fast=fast)
     copied += len(fetch_license_files(LICENSES_DIR))
     write_qt_source_notice(LICENSES_DIR)
     copied += 1
@@ -163,15 +185,31 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="download, verify, and bundle the pinned official Real-CUGAN macOS package",
     )
+    parser.add_argument("--with-opencv", action="store_true", help="include the locked OpenCV 2x fast filter")
+    parser.add_argument("--with-voice", action="store_true", help="compile the on-device voice paging bridge")
     return parser.parse_args()
 
 
-def set_bundle_version() -> None:
+def build_voice_bridge() -> None:
+    output = DIST_APP / "Contents" / "Frameworks" / "ReaderVoice.dylib"
+    subprocess.run(
+        ["xcrun", "--sdk", "macosx", "swiftc", "-O", "-parse-as-library", "-emit-library",
+         "-target", f"{platform.machine()}-apple-macosx13.0", "-module-name", "ReaderVoice", "-framework", "AVFoundation", "-framework", "Speech",
+         "-Xlinker", "-install_name", "-Xlinker", "@rpath/ReaderVoice.dylib",
+         str(ROOT_DIR / "packaging" / "macos" / "ReaderVoice.swift"), "-o", str(output)],
+        cwd=ROOT_DIR, check=True,
+    )
+
+
+def set_bundle_version(*, voice: bool = False) -> None:
     info_path = DIST_APP / "Contents" / "Info.plist"
     with info_path.open("rb") as file:
         info = plistlib.load(file)
     info["CFBundleShortVersionString"] = APP_VERSION
     info["CFBundleVersion"] = APP_VERSION
+    if voice:
+        info["NSMicrophoneUsageDescription"] = "音声ページ送りの間だけマイクを使います。録音は保存しません。"
+        info["NSSpeechRecognitionUsageDescription"] = "次へ・戻るなどの言葉をこのMacの中だけで認識します。"
     with info_path.open("wb") as file:
         plistlib.dump(info, file)
     subprocess.run(
@@ -242,13 +280,11 @@ def main() -> None:
         "PySide6.QtGui",
         "--hidden-import",
         "PySide6.QtWidgets",
-        "--exclude-module",
-        "numpy",
-        "--exclude-module",
-        "cv2",
+        *(["--hidden-import", "cv2", "--hidden-import", "numpy"] if args.with_opencv else
+          ["--exclude-module", "numpy", "--exclude-module", "cv2"]),
         str(ENTRYPOINT),
     ]
-    licenses_dir = prepare_license_files(engine_dir)
+    licenses_dir = prepare_license_files(engine_dir, fast=args.with_opencv)
     if licenses_dir is not None:
         command[4:4] = ["--add-data", f"{licenses_dir}:licenses"]
     if engine_dir is not None:
@@ -256,7 +292,9 @@ def main() -> None:
     subprocess.run(command, cwd=ROOT_DIR, check=True)
     if not DIST_APP.exists():
         raise SystemExit(f"app build did not create {DIST_APP}")
-    set_bundle_version()
+    if args.with_voice:
+        build_voice_bridge()
+    set_bundle_version(voice=args.with_voice)
     print(f"built: {DIST_APP}")
 
 
