@@ -13,6 +13,8 @@ shared files.
 
 Application source matches main `61db0ea`. Verify interactive curl, segment pairing, large books and read-only WebDAV on Windows and Linux before packaging. OpenCV is optional. The speech bridge is Mac-only. Live speech and a physical NAS remain untested. Keep EPUB out of this release. The iOS preview contains media only.
 
+The ZIP downloaded from GitHub matched the uploaded file byte for byte and passed SHA-256 verification. Removing the temporary build environment, intermediate files, app and ZIP copies, and capture workspace freed about 1,709 MiB. The installed app passed signature verification and the launch smoke test after cleanup.
+
 ## macOS Beta 0.7.1b0.8 — [published December 24, 2026](../releases/macos-beta-0.7.1b0.8.md)
 
 App source `3331f6a` on `core/auto-resume`, based on main `3ec97f0`. The accepted app source matches the release tag on main. Mac human acceptance passed. Both published files matched the local artifacts on download. The Mac beta remains ad-hoc signed and unnotarized. Gatekeeper assessment returned 3. Prior Windows and Linux downloads are unchanged.
