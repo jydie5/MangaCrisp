@@ -7,7 +7,8 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QPoint, Qt
+from PySide6.QtCore import QElapsedTimer, QEvent, QPoint, Qt
+from PySide6.QtGui import QMouseEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QPushButton, QWidget
 
@@ -47,7 +48,16 @@ class ReaderControlsTests(ViewerWindowTestCase):
         w.page_turn_mode = "curl"
         w.reading_direction = "rtl"
         self._show_reader()
-        QTest.qWait(350)
+
+        def wait_for(predicate):
+            deadline = QElapsedTimer()
+            deadline.start()
+            while not predicate() and deadline.elapsed() < 4000:
+                QTest.qWait(20)
+            self.assertTrue(predicate())
+
+        wait_for(lambda: not w.resize_quality_timer.isActive() and w._interactive_turn_allowed()
+                 and len(w._page_turn_labels()) == 2)
         saved = []
         w.page_changed_callback = saved.append
         for fraction, expected in [(0.25, 0), (0.33, 0), (0.65, 2), (-0.65, 0)]:
@@ -57,15 +67,17 @@ class ReaderControlsTests(ViewerWindowTestCase):
                 end = start + QPoint(round(w.viewport.width() * fraction), 0)
                 before = w.index
                 QTest.mousePress(label, Qt.LeftButton, pos=start)
-                QTest.mouseMove(label, end)
-                QTest.qWait(550)
-                self.assertTrue(w.page_turn_interactive)
-                self.assertTrue(w.page_turn_active)
+                # Keep the press receiver even across the spread gutter. Native
+                # cursor warping can deliver a move to another window on CI.
+                move = QMouseEvent(QEvent.MouseMove, end.toPointF(), label.mapToGlobal(end).toPointF(),
+                                   Qt.NoButton, Qt.LeftButton, Qt.NoModifier)
+                QApplication.sendEvent(label, move)
+                wait_for(lambda: w.page_turn_interactive and w.page_turn_active)
+                QTest.qWait(420)
                 w.flush_page_changed()
                 self.assertEqual(set(saved), {before})
                 QTest.mouseRelease(label, Qt.LeftButton, pos=end)
-                QTest.qWait(500)
-                self.assertFalse(w.page_turn_active or w.page_turn_waiting)
+                wait_for(lambda: not w.page_turn_active and not w.page_turn_waiting)
                 self.assertEqual(w.index, expected)
                 w.flush_page_changed()
                 self.assertEqual(saved[-1], expected)
