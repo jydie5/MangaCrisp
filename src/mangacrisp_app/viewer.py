@@ -41,9 +41,17 @@ from mangacrisp_app.engine_utils import (
     realcugan_executable,
     run_realcugan,
 )
+from mangacrisp_app import fast_correction
 from mangacrisp_app.i18n import initialize_language, tr
 from mangacrisp_app.library import Bookmark, migrate_legacy_application_state
 from mangacrisp_app.page_provider import open_pages_for_viewer
+from mangacrisp_app.paper_preferences import (
+    PAPER_TINTS,
+    PAPER_TURN_SPEEDS,
+    PaperTurnPreferences,
+    load_paper_turn_preferences,
+    save_paper_turn_preferences,
+)
 from mangacrisp_app.platform import prefers_reduced_motion
 from mangacrisp_app.quality_settings import (
     DEFAULT_QUALITY_SETTINGS_PATH,
@@ -60,6 +68,12 @@ from mangacrisp_app.reader_actions import (
     help_entries,
     overlay_action_ids,
     resolve_action,
+)
+from mangacrisp_app.spread_segments import (
+    book_segment_key,
+    load_segment_starts,
+    page_groups,
+    save_segment_starts,
 )
 
 try:
@@ -96,15 +110,17 @@ try:
         QLineEdit,
         QMainWindow,
         QMessageBox,
-        QProgressBar,
         QPushButton,
         QScrollArea,
+        QSlider,
         QSpinBox,
         QVBoxLayout,
         QWidget,
     )
 
     from mangacrisp_app.image_viewport import SpreadViewport
+    from mangacrisp_app.page_thumbnails import ThumbnailController
+    from mangacrisp_app.paper_surface import PaperSurfaceOverlay, apply_page_margin
     from mangacrisp_app.reader_widgets import (
         READER_STYLE_SHEET,
         ChoiceButton,
@@ -116,7 +132,7 @@ try:
 except ImportError as exc:
     QEvent = QObject = QRunnable = QSize = QThreadPool = QTimer = Qt = Signal = QCursor = QImage = QPixmap = None
     QApplication = QCheckBox = QComboBox = QDialog = QFormLayout = None
-    QHBoxLayout = QInputDialog = QLabel = QMessageBox = QProgressBar = QPushButton = QScrollArea = QSpinBox = QVBoxLayout = QWidget = QFileDialog = None
+    QHBoxLayout = QInputDialog = QLabel = QMessageBox = QPushButton = QScrollArea = QSpinBox = QVBoxLayout = QWidget = QFileDialog = None
     SpreadViewport = None
     QMainWindow = object
     PYSIDE_IMPORT_ERROR = exc
@@ -194,6 +210,13 @@ PRESETS = [
         "description": "pro/noise 3。処理時間より線と質感の仕上がりを優先します。",
     },
 ]
+
+if fast_correction.available():
+    PRESETS.insert(1, {
+        "name": "高速", "mode": "corrected", "model": "models-se",
+        "scale": 2, "noise": "0", "tile": 0, "threshold": 2234, "tta": False,
+        "description": "OpenCVで線を整え、素早く2倍に拡大します。",
+    })
 
 NOISE_LABELS = {
     "-1": "弱め",
@@ -541,6 +564,8 @@ class SpreadWindow(QMainWindow):
         self.next_book_label = next_book_label
         self.close_callback = close_callback
         self.settings_path = settings_path or DEFAULT_QUALITY_SETTINGS_PATH
+        self.spread_segment_book_key = book_segment_key(pages)
+        self.spread_segment_starts = load_segment_starts(self.settings_path, self.spread_segment_book_key, len(pages))
         from mangacrisp_app.quality_settings import load_reader_shortcuts
         self.shortcut_overrides = load_reader_shortcuts(self.settings_path)
         self.quality_preferences = load_quality_preferences(self.settings_path)
@@ -548,6 +573,7 @@ class SpreadWindow(QMainWindow):
         self.settings_ui_mode = self.quality_preferences["ui_mode"]
         page_turn_mode = load_page_turn_mode(self.settings_path)
         self.page_turn_mode = page_turn_mode if page_turn_mode in PAGE_TURN_MODES else "slide"
+        self.paper_turn_preferences = load_paper_turn_preferences(self.settings_path)
         self.embedded = embedded
         self.index = min(max(0, initial_page_index), max(0, len(pages) - 1))
         self.is_fullscreen = False
@@ -612,6 +638,8 @@ class SpreadWindow(QMainWindow):
         self.page_turn_target_index: int | None = None
         self.page_turn_old_surface = None
         self.page_turn_forward_from_left = False
+        self.page_turn_origin = None
+        self.preview_page_index: int | None = None
         self._page_turn_force_instant = False
         self.resize_quality_delay_ms = 180
         self.resize_quality_timer = QTimer(self)
@@ -685,6 +713,14 @@ class SpreadWindow(QMainWindow):
         self.next_book_banner.setVisible(False)
         self.next_book_banner.setCursor(Qt.ArrowCursor)
         self.viewport = SpreadViewport(image_host)
+        self.preview_thumbnails = ThumbnailController(self.pages, self)
+        self.preview_thumbnails.set_generation(1)
+        self.paper_surface_overlay = PaperSurfaceOverlay(self.viewport)
+        self.paper_surface_overlay.set_appearance(
+            tint=self.paper_turn_preferences.tint,
+            texture=self.paper_turn_preferences.texture,
+            enabled=True,
+        )
         self.vertical_reader = None
         if self.pages and os.environ.get("MANGACRISP_VERTICAL_READER", "1") == "1":
             from mangacrisp_app.vertical_reader import VerticalReader
@@ -702,6 +738,7 @@ class SpreadWindow(QMainWindow):
         self.right.installEventFilter(self)
         image_host_layout.addWidget(self.viewport, 1)
         self.build_reading_overlay(image_host)
+        self.preview_thumbnails.thumbnail_ready.connect(self.on_preview_thumbnail_ready)
         root_layout.addWidget(image_host, 1)
         self.controls_panel = self.build_controls()
         self.refresh_shortcut_hints()
@@ -723,6 +760,7 @@ class SpreadWindow(QMainWindow):
             self.page_turn_layer = None
             return
         self.page_turn_layer = layer
+        layer.set_paper_appearance(**self.paper_turn_preferences.turn_options())
         layer.hide()
         finished = getattr(layer, "finished", None)
         if finished is not None and hasattr(finished, "connect"):
@@ -818,12 +856,14 @@ class SpreadWindow(QMainWindow):
         preset_grid = QGridLayout()
         preset_grid.setSpacing(8)
         self.preset_buttons = {}
-        subtitles = ["補正しない", "線とトーンを自然に", "汚れ・ノイズを軽減", "細部までくっきり"]
+        subtitles = {"原画": "補正しない", "自然": "線とトーンを自然に",
+                     "高速": "OpenCVで2倍に", "クリーニング": "汚れ・ノイズを軽減", "高画質": "細部までくっきり"}
         for index, preset in enumerate(PRESETS):
-            button = ChoiceButton(display_preset_name(preset["name"]), tr(subtitles[index]), self.simple_panel)
+            button = ChoiceButton(display_preset_name(preset["name"]), tr(subtitles[preset["name"]]), self.simple_panel)
             button.clicked.connect(lambda _checked=False, item=preset: self.select_quality_preset(item))
             self.preset_buttons[preset["name"]] = button
-            preset_grid.addWidget(button, index // 2, index % 2)
+            span = 2 if index + 1 == len(PRESETS) and index % 2 == 0 else 1
+            preset_grid.addWidget(button, index // 2, index % 2, 1, span)
         simple_layout.addLayout(preset_grid)
         self.preset_status = QLabel(
             tr("選択中: {name}", name=display_preset_name("自然")),
@@ -874,18 +914,58 @@ class SpreadWindow(QMainWindow):
             self.page_turn_mode_combo.setCurrentIndex(selected_page_turn_index)
             self.page_turn_mode_combo.blockSignals(False)
         layout.addWidget(self.page_turn_mode_combo)
+        paper_row = QHBoxLayout()
+        self.page_turn_speed_combo = QComboBox(controls)
+        self.page_turn_speed_combo.setAccessibleName(tr("ページ送りの速さ"))
+        for value, label in (("gentle", "ゆっくり"), ("standard", "標準"), ("quick", "速い")):
+            self.page_turn_speed_combo.addItem(tr(label), value)
+        self.page_turn_speed_combo.setCurrentIndex(self.page_turn_speed_combo.findData(self.paper_turn_preferences.speed))
+        self.page_turn_speed_combo.currentIndexChanged.connect(self.on_paper_turn_preferences_changed)
+        paper_row.addWidget(self.page_turn_speed_combo)
+        self.paper_tint_combo = QComboBox(controls)
+        self.paper_tint_combo.setAccessibleName(tr("紙の色"))
+        for value, label in (("neutral", "白紙"), ("warm", "あたたかい紙"), ("ivory", "アイボリー")):
+            self.paper_tint_combo.addItem(tr(label), value)
+        self.paper_tint_combo.setCurrentIndex(self.paper_tint_combo.findData(self.paper_turn_preferences.tint))
+        self.paper_tint_combo.currentIndexChanged.connect(self.on_paper_turn_preferences_changed)
+        paper_row.addWidget(self.paper_tint_combo)
+        layout.addLayout(paper_row)
+        paper_flags = QHBoxLayout()
+        self.paper_texture_check = QCheckBox(tr("紙目"), controls)
+        self.paper_texture_check.setChecked(self.paper_turn_preferences.texture)
+        self.paper_texture_check.stateChanged.connect(self.on_paper_turn_preferences_changed)
+        paper_flags.addWidget(self.paper_texture_check)
+        self.paper_shadow_check = QCheckBox(tr("影"), controls)
+        self.paper_shadow_check.setChecked(self.paper_turn_preferences.shadows)
+        self.paper_shadow_check.stateChanged.connect(self.on_paper_turn_preferences_changed)
+        paper_flags.addWidget(self.paper_shadow_check)
+        self.paper_margin_check = QCheckBox(tr("余白を原稿に合わせる"), controls)
+        self.paper_margin_check.setChecked(self.paper_turn_preferences.match_margins)
+        self.paper_margin_check.stateChanged.connect(self.on_paper_turn_preferences_changed)
+        paper_flags.addWidget(self.paper_margin_check)
+        paper_flags.addStretch(1)
+        layout.addLayout(paper_flags)
         self.shortcut_editor_button = QPushButton(tr("読書ショートカット"), controls)
         self.shortcut_editor_button.clicked.connect(self.edit_shortcuts)
         layout.addWidget(self.shortcut_editor_button)
+        from mangacrisp_app.platform.voice import bundled_voice_path
+        self.voice_controls = None
+        if bundled_voice_path() is not None:
+            from mangacrisp_app.voice_controls import VoiceControls
+            self.voice_controls = VoiceControls(self, controls, layout)
         layout.addWidget(self.help_label(tr("Macで「視差効果を減らす」がオンのときは即時切替になります。")))
 
         spread_title = QLabel(tr("見開き調整"), controls)
         spread_title.setStyleSheet("font-weight: bold; font-size: 15px; margin-top: 8px;")
         layout.addWidget(spread_title)
         spread_buttons = QHBoxLayout()
-        self.shift_back_button = self.make_reader_action("back_one", controls)
+        self.shift_back_button = QPushButton(tr("−1"), controls)
+        self.shift_back_button.setToolTip(tr("この位置から見開きを1ページ戻して組み直す"))
+        self.shift_back_button.clicked.connect(lambda: self.shift_spread_segment(-1))
         spread_buttons.addWidget(self.shift_back_button)
-        self.shift_forward_button = self.make_reader_action("forward_one", controls)
+        self.shift_forward_button = QPushButton(tr("＋1"), controls)
+        self.shift_forward_button.setToolTip(tr("この位置から見開きを1ページ進めて組み直す"))
+        self.shift_forward_button.clicked.connect(lambda: self.shift_spread_segment(1))
         spread_buttons.addWidget(self.shift_forward_button)
         self.swap_button = QPushButton(tr("左右入替"), controls)
         self.swap_button.clicked.connect(self.swap_spread_order)
@@ -1024,6 +1104,27 @@ class SpreadWindow(QMainWindow):
             self.statusBar().showMessage(tr("ページ送り設定を保存できませんでした。"), 3000)
         self.cancel_page_turn()
 
+    def on_paper_turn_preferences_changed(self, *_args) -> None:
+        """Persist appearance separately from the correction/quality preset."""
+        speed = self.page_turn_speed_combo.currentData()
+        tint = self.paper_tint_combo.currentData()
+        if speed not in PAPER_TURN_SPEEDS or tint not in PAPER_TINTS:
+            return
+        self.paper_turn_preferences = PaperTurnPreferences(
+            speed=str(speed), tint=str(tint), texture=self.paper_texture_check.isChecked(),
+            shadows=self.paper_shadow_check.isChecked(),
+            match_margins=self.paper_margin_check.isChecked(),
+        )
+        layer = getattr(self, "page_turn_layer", None)
+        if layer is not None:
+            layer.set_paper_appearance(**self.paper_turn_preferences.turn_options())
+        self.update_paper_appearance()
+        try:
+            save_paper_turn_preferences(self.settings_path, self.paper_turn_preferences)
+        except (OSError, ValueError):
+            self.statusBar().showMessage(tr("紙めくり設定を保存できませんでした。"), 3000)
+        self.cancel_page_turn()
+
     def refresh_shortcut_hints(self) -> None:
         def key(action):
             return action_keycap(action, self.reading_direction, self.shortcut_overrides)
@@ -1101,9 +1202,6 @@ class SpreadWindow(QMainWindow):
         self.reading_info_label = QLabel(self.reading_info_content)
         self.reading_info_label.setWordWrap(True)
         layout.addWidget(self.reading_info_label)
-        self.reading_progress = QProgressBar(self.reading_info_content)
-        self.reading_progress.setFixedHeight(18)
-        layout.addWidget(self.reading_progress)
         page_jump_row = QHBoxLayout()
         page_label = QLabel(tr("ページ"), self.reading_info_content)
         page_jump_row.addWidget(page_label)
@@ -1126,6 +1224,35 @@ class SpreadWindow(QMainWindow):
         self.reading_page_jump_button.clicked.connect(self.confirm_page_jump)
         page_jump_row.addWidget(self.reading_page_jump_button)
         layout.addLayout(page_jump_row)
+        preview_row = QHBoxLayout()
+        self.page_preview = QLabel(tr("ページをなぞって確認"), self.reading_info_content)
+        self.page_preview.setObjectName("pageSliderPreview")
+        self.page_preview.setFixedSize(62, 86)
+        self.page_preview.setAlignment(Qt.AlignCenter)
+        self.page_preview.setWordWrap(True)
+        self.page_preview.setStyleSheet("background: #121212; border: 1px solid #444; color: #c9d2dc;")
+        preview_row.addWidget(self.page_preview)
+        slider_column = QVBoxLayout()
+        self.page_preview_label = QLabel(tr("ページを離すと移動"), self.reading_info_content)
+        slider_column.addWidget(self.page_preview_label)
+        self.page_preview_slider = QSlider(Qt.Horizontal, self.reading_info_content)
+        self.page_preview_slider.setObjectName("pagePreviewSlider")
+        self.page_preview_slider.setInvertedAppearance(self.is_right_bound())
+        self.page_preview_slider.setMinimumHeight(32)
+        self.page_preview_slider.setStyleSheet("""
+            QSlider::groove:horizontal { height: 6px; background: #3b4857; border-radius: 3px; }
+            QSlider::handle:horizontal { width: 18px; margin: -6px 0; border-radius: 9px; background: #67d7c6; }
+            QSlider::handle:horizontal:hover { background: #adfff3; }
+        """)
+        self.page_preview_slider.setAccessibleName(tr("ページを確認して移動"))
+        self.page_preview_slider.setRange(1, max(1, len(self.pages)))
+        self.page_preview_slider.setValue(min(max(1, self.index + 1), max(1, len(self.pages))))
+        self.page_preview_slider.valueChanged.connect(self.preview_page_at_slider_value)
+        self.page_preview_slider.sliderReleased.connect(self.commit_slider_preview)
+        self.page_preview_slider.actionTriggered.connect(self.preview_slider_action)
+        slider_column.addWidget(self.page_preview_slider)
+        preview_row.addLayout(slider_column, 1)
+        layout.addLayout(preview_row)
         zoom_controls = QVBoxLayout()
         zoom_controls.setSpacing(6)
         zoom_row = QHBoxLayout()
@@ -1352,6 +1479,8 @@ class SpreadWindow(QMainWindow):
 
     def dismiss_reading_overlay(self) -> None:
         self.cancel_page_jump_input()
+        self.preview_page_index = None
+        self.preview_thumbnails.set_generation(self.preview_thumbnails.generation + 1)
         self.reading_info_visible = False
         self.reading_info_panel.hide()
         self.setFocus(Qt.OtherFocusReason)
@@ -1379,6 +1508,40 @@ class SpreadWindow(QMainWindow):
         self.reading_page_input_dirty = False
         self.sync_page_jump_spin(current_page)
 
+    def preview_page_at_slider_value(self, page_number: int) -> None:
+        """Decode a small preview only; reader position changes on release."""
+        index = max(0, min(len(self.pages) - 1, int(page_number) - 1)) if self.pages else 0
+        self.preview_page_index = index
+        if hasattr(self, "page_preview_label"):
+            self.page_preview_label.setText(tr("{page}ページを確認中", page=index + 1))
+            self.page_preview.setText(tr("{page}ページ", page=index + 1))
+        if self.pages and not self.is_closing:
+            generation = self.preview_thumbnails.generation + 1
+            self.preview_thumbnails.set_generation(generation)
+            self.preview_thumbnails.request([index], generation)
+
+    def preview_slider_action(self, _action: int) -> None:
+        # A groove click and a keyboard step do not emit sliderReleased.
+        if not self.page_preview_slider.isSliderDown() and self.reading_info_visible:
+            self.jump_to_page(self.page_preview_slider.sliderPosition())
+
+    def on_preview_thumbnail_ready(self, index: int, image: QImage, error: object) -> None:
+        if self.is_closing or index != self.preview_page_index or not hasattr(self, "page_preview"):
+            return
+        if error is not None or image.isNull():
+            self.page_preview.setText(tr("プレビューなし"))
+            return
+        pixmap = QPixmap.fromImage(image).scaled(
+            self.page_preview.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation
+        )
+        self.page_preview.setText("")
+        self.page_preview.setPixmap(pixmap)
+
+    def commit_slider_preview(self) -> None:
+        if self.is_closing or not self.reading_info_visible or not hasattr(self, "page_preview_slider"):
+            return
+        self.jump_to_page(self.page_preview_slider.value())
+
     def confirm_page_jump(self) -> bool:
         if not self.pages or not hasattr(self, "reading_page_spin"):
             return False
@@ -1401,7 +1564,7 @@ class SpreadWindow(QMainWindow):
             self.update_reading_info()
             return True
         if self.page_layout_mode == "spread":
-            target_index = standard_spread_index(target_index, self.cover_single)
+            target_index = self.spread_group_containing(target_index)[0]
         if target_index == self.index:
             self.reading_page_input_dirty = False
             self.update_reading_info()
@@ -1520,6 +1683,7 @@ class SpreadWindow(QMainWindow):
         self.original_check.blockSignals(True)
         self.original_check.setChecked(is_original)
         self.original_check.blockSignals(False)
+        self.update_paper_appearance()
         self.current_quality_preset = preset["name"]
         self.quality_preset_for_state = preset["name"]
         if not is_original:
@@ -1686,8 +1850,19 @@ class SpreadWindow(QMainWindow):
             custom_presets=self.custom_presets,
         )
 
+    def update_paper_appearance(self) -> None:
+        corrected = not self.original_check.isChecked()
+        self.paper_surface_overlay.set_appearance(
+            tint=self.paper_turn_preferences.tint,
+            texture=self.paper_turn_preferences.texture,
+            enabled=corrected,
+        )
+        for label in (self.left, self.right):
+            apply_page_margin(label, label.pixmap(), corrected and self.paper_turn_preferences.match_margins)
+
     def on_original_compare_changed(self) -> None:
         self.cancel_page_turn()
+        self.update_paper_appearance()
         visible_indexes = self.visible_page_indexes()
         self.clear_queued_display_requests()
         self.display_pixmap_cache.clear()
@@ -1925,6 +2100,10 @@ class SpreadWindow(QMainWindow):
                 if dragged or moved > CLICK_DRAG_TOLERANCE_PX:
                     return True
                 image_position = self.image_host.mapFromGlobal(release_position.toPoint())
+                # Preserve where the reader clicked so a curl can bend toward
+                # that hand position. Keyboard and toolbar navigation keep a
+                # neutral origin instead.
+                self.page_turn_origin = self.viewport.mapFromGlobal(release_position.toPoint())
                 button = "right" if event.button() == Qt.RightButton else "left"
                 action = reader_click_action(
                     image_position.x(),
@@ -2099,6 +2278,7 @@ class SpreadWindow(QMainWindow):
         self.page_turn_active = True
         try:
             layer.hold(self.page_turn_old_surface)
+            layer.set_grab_origin(self.page_turn_origin)
             layer.show()
             layer.raise_()
             started = layer.play(
@@ -2127,6 +2307,7 @@ class SpreadWindow(QMainWindow):
         self.render_spread(high_quality=not self.fast_resize_render)
         self.page_turn_active = False
         self.page_turn_old_surface = None
+        self.page_turn_origin = None
 
     def _page_turn_wait_timeout(self) -> None:
         if not self.page_turn_waiting and not self.page_turn_active:
@@ -2149,6 +2330,7 @@ class SpreadWindow(QMainWindow):
         self.render_spread(high_quality=not self.fast_resize_render)
         self.page_turn_active = False
         self.page_turn_old_surface = None
+        self.page_turn_origin = None
         self.statusBar().showMessage(tr("ページ送りの準備に時間がかかっています。即時切替で継続します。"))
 
     def cancel_page_turn(self) -> None:
@@ -2158,6 +2340,7 @@ class SpreadWindow(QMainWindow):
         self.page_turn_active = False
         self.page_turn_target_index = None
         self.page_turn_old_surface = None
+        self.page_turn_origin = None
         layer = getattr(self, "page_turn_layer", None)
         if layer is not None:
             try:
@@ -2334,7 +2517,60 @@ class SpreadWindow(QMainWindow):
         return True
 
     def page_turn_step(self) -> int:
-        return 2 if self.page_layout_mode == "spread" else 1
+        if self.page_layout_mode != "spread":
+            return 1
+        return len(self.spread_group_containing(self.index)) if self.spread_segment_starts else 2
+
+    def spread_groups(self, focus: int | None = None) -> list[tuple[int, ...]]:
+        # Read only the immediate neighborhood. On ZIP and PDF providers an
+        # uncached dimension lookup can extract a page or rasterize a whole PDF
+        # sheet. A local correction must never materialize the complete book.
+        if self.spread_segment_starts:
+            anchor = self.index if focus is None else focus
+            for index in range(max(0, anchor - 2), min(len(self.pages), anchor + 4)):
+                self.image_size(index)
+            wide = {i for i, (w, h) in self.image_size_cache.items() if h and w > h * 1.08}
+        else:
+            wide = set()
+        return page_groups(len(self.pages), self.spread_segment_starts, wide, self.cover_single)
+
+    def spread_group_containing(self, index: int) -> tuple[int, ...]:
+        if not self.pages:
+            return ()
+        index = max(0, min(len(self.pages) - 1, index))
+        if not self.spread_segment_starts:
+            start = standard_spread_index(index, self.cover_single)
+            return (start,) if (start == 0 and self.cover_single) or start + 1 == len(self.pages) else (start, start + 1)
+        return next((group for group in self.spread_groups(index) if index in group), (index,))
+
+    def shift_spread_segment(self, delta: int) -> None:
+        """Re-pair from the selected page up to the next saved boundary."""
+        if self.page_layout_mode != "spread" or not self.pages or delta not in {-1, 1}:
+            return
+        boundary = self.index + delta
+        if not 0 <= boundary < len(self.pages):
+            return
+        starts = set(self.spread_segment_starts)
+        if delta < 0:
+            starts.discard(self.index)
+        if boundary > 0:
+            starts.add(boundary)
+        self.spread_segment_starts = tuple(sorted(starts))
+        self.persist_spread_segments()
+        self.cancel_page_turn()
+        self.index = self.spread_group_containing(boundary)[0]
+        self.clear_queued_visible_requests()
+        self.invalidate_prefetch_for_navigation()
+        self.render_spread()
+        self.request_prefetch()
+        self.update_spread_status()
+        self.notify_page_changed()
+
+    def persist_spread_segments(self) -> None:
+        try:
+            save_segment_starts(self.settings_path, self.spread_segment_book_key, self.spread_segment_starts)
+        except OSError:
+            self.statusBar().showMessage(tr("見開き調整を保存できませんでした。"), 3000)
 
     def on_page_layout_changed(self) -> None:
         self.set_page_layout(str(self.page_layout_combo.currentData()))
@@ -2366,7 +2602,7 @@ class SpreadWindow(QMainWindow):
                 self.vertical_reader.clear()
                 self.zoom_value_label.setText(tr("全体比 ×{factor}", factor=f"{self.viewport.zoom_factor:.2f}"))
         if mode == "spread":
-            self.index = standard_spread_index(self.index, self.cover_single)
+            self.index = self.spread_group_containing(self.index)[0]
         self.viewport.set_spread_visible(mode == "spread")
         for button in (
             self.shift_back_button,
@@ -2394,7 +2630,15 @@ class SpreadWindow(QMainWindow):
             self.vertical_reader.jump(max(0, min(len(self.pages) - 1, self.index + step)))
             return
         previous_index = self.index
-        if self.cover_single and step == 2 and self.index == 0:
+        if self.page_layout_mode == "spread" and self.spread_segment_starts and self._page_turn_force_instant:
+            self.shift_spread_segment(1 if step > 0 else -1)
+            return
+        if self.page_layout_mode == "spread" and self.spread_segment_starts and step in (-2, -1, 1, 2):
+            groups = self.spread_groups()
+            current = next((offset for offset, group in enumerate(groups) if self.index in group), 0)
+            target_group = groups[max(0, min(len(groups) - 1, current + (1 if step > 0 else -1)))]
+            next_index = target_group[0]
+        elif self.cover_single and step == 2 and self.index == 0:
             next_index = 1
         elif self.cover_single and step == -2 and self.index <= 1:
             next_index = 0
@@ -2676,7 +2920,9 @@ class SpreadWindow(QMainWindow):
         if not self.pages:
             return
         self.cancel_page_turn()
-        self.index = standard_spread_index(self.index, self.cover_single)
+        self.spread_segment_starts = ()
+        self.persist_spread_segments()
+        self.index = self.spread_group_containing(self.index)[0]
         self.spread_order = default_spread_order(self.reading_direction)
         self.render_spread()
         self.update_spread_status()
@@ -2694,6 +2940,8 @@ class SpreadWindow(QMainWindow):
         direction = tr("右綴じ") if self.is_right_bound() else tr("左綴じ")
         order = tr("左→右") if self.spread_order == "ltr" else tr("右→左")
         phase = tr("表紙単独") if self.cover_single else tr("通常")
+        if self.spread_segment_starts:
+            phase = tr("局所調整 {count}箇所", count=len(self.spread_segment_starts))
         self.spread_status.setText(
             tr("{direction} / 表示順 {order} / {phase}", direction=direction, order=order, phase=phase)
         )
@@ -2735,6 +2983,13 @@ class SpreadWindow(QMainWindow):
     def spread_pane_indexes(self) -> tuple[int, int]:
         if self.page_layout_mode == "single":
             return self.index, -1
+        group = self.spread_group_containing(self.index) if self.spread_segment_starts else ()
+        if len(group) == 2:
+            return (group[1], group[0]) if self.is_spread_reversed() else (group[0], group[1])
+        if len(group) == 1:
+            if self.cover_single and group[0] == 0:
+                return (-1, 0) if self.is_right_bound() else (0, -1)
+            return group[0], -1
         if self.cover_single and self.index == 0:
             return (-1, 0) if self.is_right_bound() else (0, -1)
         if self.index + 1 >= len(self.pages):
@@ -2971,11 +3226,13 @@ class SpreadWindow(QMainWindow):
         pixmap = self.display_pixmap_cache[key]
         label.setText("")
         label.setPixmap(pixmap)
+        apply_page_margin(label, pixmap, self.paper_turn_preferences.match_margins and not self.original_check.isChecked())
         self.shown_display_keys[id(label)] = key
 
     def clear_display_pixmap(self, label: QLabel) -> None:
         label.setText("")
         label.setPixmap(QPixmap())
+        apply_page_margin(label, None, False)
         self.shown_display_keys[id(label)] = None
 
     def warm_display_pixmap_cache(self, indexes: list[int]) -> None:
@@ -3035,6 +3292,8 @@ class SpreadWindow(QMainWindow):
             return []
         if self.page_layout_mode == "single":
             return [self.index]
+        if self.spread_segment_starts:
+            return list(self.spread_group_containing(self.index))
         if self.cover_single and self.index == 0:
             return [0]
         if self.index + 1 >= len(self.pages):
@@ -3052,6 +3311,11 @@ class SpreadWindow(QMainWindow):
 
     def toggle_reading_info(self) -> None:
         self.reading_info_visible = not self.reading_info_visible
+        if self.reading_info_visible and hasattr(self, "page_preview_slider"):
+            self.page_preview_slider.blockSignals(True)
+            self.page_preview_slider.setValue(min(max(1, self.index + 1), max(1, len(self.pages))))
+            self.page_preview_slider.blockSignals(False)
+            self.preview_page_at_slider_value(self.page_preview_slider.value())
         self.position_reading_info_overlay()
         self.reading_info_panel.setVisible(self.reading_info_visible)
         self.reading_info_panel.raise_()
@@ -3125,10 +3389,10 @@ class SpreadWindow(QMainWindow):
         quality_text = f"{self.current_quality_mode()} / {self.correction_state_text(visible_indexes)}"
         self.reading_info_label.setText(f"{page_text}    {quality_text}")
         self.reading_info_label.setToolTip(file_text)
-        self.reading_progress.setRange(0, max(1, len(self.pages)))
-        value = visible_indexes[-1] + 1 if visible_indexes else 0
-        self.reading_progress.setValue(value)
-        self.reading_progress.setFormat(page_text)
+        if self.reading_info_visible and hasattr(self, "page_preview_slider"):
+            slider = self.page_preview_slider
+            if not slider.isSliderDown() and slider.value() != self.index + 1:
+                slider.setValue(self.index + 1)
         if hasattr(self, "reading_page_spin") and not self.reading_page_input_dirty:
             current_page = min(max(self.index + 1, 1), max(1, len(self.pages)))
             self.sync_page_jump_spin(current_page)
@@ -3193,6 +3457,8 @@ class SpreadWindow(QMainWindow):
 
     def should_skip_upscale(self, index: int) -> bool:
         width, height = self.image_size(index)
+        if self.last_corrected_preset_name == "高速" and width and height and width * height > fast_correction.MAX_SOURCE_PIXELS:
+            return True
         return bool(width and height and height >= self.threshold_spin.value())
 
     def load_cached_outputs(self, indexes: list[int]) -> None:
@@ -3214,6 +3480,8 @@ class SpreadWindow(QMainWindow):
                 self.processed_pages[index] = output_path
 
     def current_parameter_key(self) -> str:
+        if self.last_corrected_preset_name == "高速":
+            return fast_correction.FAST_KEY
         model = self.model_combo.currentText()
         model_suffix = f"_syncgap{PRO_SYNC_GAP}" if model == "models-pro" else ""
         tta = "_tta" if self.tta_check.isChecked() else ""
@@ -3261,6 +3529,8 @@ class SpreadWindow(QMainWindow):
         self.last_disk_cache_prune_signature = signature
 
     def current_engine_settings(self) -> dict | None:
+        if self.last_corrected_preset_name == "高速":
+            return {"model": "opencv", "scale": 2}
         model = self.model_combo.currentText()
         noise_text = self.noise_combo.currentText()
         if noise_text not in MODEL_NOISE_OPTIONS.get(model, []):
@@ -3327,7 +3597,7 @@ class SpreadWindow(QMainWindow):
             )
             self.update_quality_state()
             return
-        if realcugan_executable() is None:
+        if self.last_corrected_preset_name != "高速" and realcugan_executable() is None:
             self.stop_prefetch(
                 tr("AI先読み補正を停止しました。Real-CUGANエンジンが見つかりません。")
             )
@@ -3372,7 +3642,7 @@ class SpreadWindow(QMainWindow):
             )
             self.update_quality_state()
             return
-        if realcugan_executable() is None:
+        if self.last_corrected_preset_name != "高速" and realcugan_executable() is None:
             self.stop_prefetch(
                 tr("AI先読み補正を停止しました。Real-CUGANエンジンが見つかりません。")
             )
@@ -3431,15 +3701,18 @@ class SpreadWindow(QMainWindow):
             index, output_path = item
             try:
                 source = self.pages[index]
-                result = run_realcugan(
-                    source,
-                    output_path,
-                    scale=settings["scale"],
-                    noise=settings["noise"],
-                    tile=settings["tile"],
-                    model=settings["model"],
-                    tta=settings["tta"],
-                )
+                if settings["model"] == "opencv":
+                    result = fast_correction.run_fast(source, output_path)
+                else:
+                    result = run_realcugan(
+                        source,
+                        output_path,
+                        scale=settings["scale"],
+                        noise=settings["noise"],
+                        tile=settings["tile"],
+                        model=settings["model"],
+                        tta=settings["tta"],
+                    )
                 if result.returncode != 0 or not result.output_exists:
                     errors.append(f"{source.name}: code {result.returncode}")
                 else:
@@ -3558,9 +3831,13 @@ class SpreadWindow(QMainWindow):
             super().closeEvent(event)
             return
         self.is_closing = True
+        if self.voice_controls is not None:
+            self.voice_controls.stop()
         if self.vertical_reader is not None:
             self.vertical_reader.clear()
         self.cancel_page_turn()
+        if hasattr(self, "preview_thumbnails"):
+            self.preview_thumbnails.shutdown()
         self.prefetch_suspended = True
         self.processing_generation += 1
         self.resize_quality_timer.stop()

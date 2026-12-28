@@ -216,7 +216,9 @@ def test_right_click_on_unselected_book_targets_only_that_book(qapp, tmp_path: P
         assert menu is not None
         assert window.selected_book_ids() == [item.data(Qt.UserRole)]
         assert item.data(Qt.UserRole) in ids
-        assert [action.text() for action in menu.actions()] == ["読む", "進捗を変更", "本棚から削除"]
+        assert [action.text() for action in menu.actions()] == [
+            "読む", "シリーズと順番を編集…", "「続きから」に表示しない", "進捗を変更", "本棚から削除"
+        ]
     finally:
         window.close()
 

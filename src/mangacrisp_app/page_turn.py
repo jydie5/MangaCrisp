@@ -20,6 +20,7 @@ import math
 from PySide6.QtCore import (
     QElapsedTimer,
     QEvent,
+    QPointF,
     QRectF,
     Qt,
     QTimer,
@@ -32,6 +33,7 @@ from PySide6.QtGui import (
     QPainter,
     QPainterPath,
     QPixmap,
+    QPolygonF,
     QRegion,
     QWindow,
 )
@@ -45,6 +47,12 @@ SLIDE_DURATION_MS = 300
 CURL_DURATION_MS = 320
 FADE_DURATION_MS = 200
 PAGE_SURFACE_BACKGROUND = QColor(17, 17, 17, 255)
+TURN_SPEED_MULTIPLIERS = {"gentle": 1.28, "standard": 1.0, "quick": 0.72}
+PAPER_TINT_COLORS = {
+    "neutral": QColor(236, 237, 239),
+    "warm": QColor(245, 231, 204),
+    "ivory": QColor(250, 242, 221),
+}
 
 
 def _safe_device_pixel_ratio(widget: QWidget) -> float:
@@ -177,6 +185,11 @@ class PageTurnLayer(QWidget):
         self._forward_from_left = True
         self._elapsed = QElapsedTimer()
         self._duration_ms = 0
+        self._turn_speed = "standard"
+        self._paper_tint = "neutral"
+        self._paper_texture = True
+        self._paper_shadows = True
+        self._grab_origin = QPointF(0.5, 0.78)
         self._frame_window: QWindow | None = None
         self._frame_timer = QTimer(self)
         self._frame_timer.setTimerType(Qt.PreciseTimer)
@@ -214,6 +227,25 @@ class PageTurnLayer(QWidget):
             self.show()
         self.update()
 
+    def set_paper_appearance(
+        self, *, speed: str = "standard", tint: str = "neutral", texture: bool = True, shadows: bool = True
+    ) -> None:
+        """Set visual-only options for following turns without touching images."""
+        self._turn_speed = speed if speed in TURN_SPEED_MULTIPLIERS else "standard"
+        self._paper_tint = tint if tint in PAPER_TINT_COLORS else "neutral"
+        self._paper_texture = bool(texture)
+        self._paper_shadows = bool(shadows)
+
+    def set_grab_origin(self, origin: QPointF | None) -> None:
+        """Use the click/gesture location to give the curl a physical bias."""
+        if origin is None or self.width() <= 0 or self.height() <= 0:
+            self._grab_origin = QPointF(0.5, 0.78)
+            return
+        self._grab_origin = QPointF(
+            max(0.0, min(1.0, origin.x() / self.width())),
+            max(0.0, min(1.0, origin.y() / self.height())),
+        )
+
     def play(
         self,
         incoming: QPixmap,
@@ -236,11 +268,12 @@ class PageTurnLayer(QWidget):
         self._incoming = incoming
         self._mode = mode
         self._forward_from_left = bool(forward_from_left)
-        self._duration_ms = {
+        base_duration = {
             "slide": SLIDE_DURATION_MS,
             "curl": CURL_DURATION_MS,
             "fade": FADE_DURATION_MS,
         }[mode]
+        self._duration_ms = max(100, round(base_duration * TURN_SPEED_MULTIPLIERS[self._turn_speed]))
         self.setGeometry(self.parentWidget().rect() if self.parentWidget() else self.rect())
         self.raise_()
         self.show()
@@ -281,6 +314,8 @@ class PageTurnLayer(QWidget):
             self._frame_window = None
 
     def _frame_progress(self) -> float:
+        if self._duration_ms <= 0 or not self._elapsed.isValid():
+            return 1.0
         elapsed = min(1.0, self._elapsed.nsecsElapsed() / (self._duration_ms * 1_000_000))
         # Ease into and out of the turn to keep text readable at both ends.
         return elapsed * elapsed * (3.0 - 2.0 * elapsed)
@@ -420,20 +455,60 @@ class PageTurnLayer(QWidget):
 
         painter.save()
         painter.setClipPath(flap, Qt.IntersectClip)
-        # Paint only a restrained trace of the source image; the gradient is
-        # the paper underside/shadow, not a second opaque page.
-        painter.setOpacity(0.14 * flap_strength)
-        self._draw_surface(painter, QRectF(0.0, 0.0, width, height), self._outgoing)
+        # The back uses the actual destination snapshot.  Narrow trapezoids
+        # are individually clipped and shifted around the press vertical
+        # coordinate: this is a low-cost curved strip mesh, not a rigid card
+        # rotation.  It keeps ink recognisable while the paper turns.
+        self._draw_back_mesh(painter, top_x, bottom_x, back_top, back_bottom, height, flap_strength)
         painter.setOpacity(1.0)
         gradient = QLinearGradient(edge_top_x, edge_top_y, back_bottom, height)
-        gradient.setColorAt(0.0, QColor(246, 246, 246, round(92 * flap_strength)))
+        paper = PAPER_TINT_COLORS[self._paper_tint]
+        gradient.setColorAt(0.0, QColor(paper.red(), paper.green(), paper.blue(), round(92 * flap_strength)))
         gradient.setColorAt(0.55, QColor(190, 190, 190, round(72 * flap_strength)))
-        gradient.setColorAt(1.0, QColor(48, 48, 48, round(106 * flap_strength)))
+        gradient.setColorAt(1.0, QColor(48, 48, 48, round((106 if self._paper_shadows else 42) * flap_strength)))
         painter.fillPath(flap, gradient)
-        painter.setOpacity(0.14 * flap_strength)
-        painter.setPen(QColor(20, 20, 20, round(120 * flap_strength)))
-        painter.drawPath(flap)
+        if self._paper_texture:
+            painter.setPen(QColor(255, 255, 255, round(18 * flap_strength)))
+            for index in range(24):
+                y = ((index * 37) % 101) / 100.0 * height
+                x = back_top + (back_bottom - back_top) * (y / height)
+                painter.drawPoint(round(x), round(y))
+        if self._paper_shadows:
+            painter.setOpacity(0.14 * flap_strength)
+            painter.setPen(QColor(20, 20, 20, round(120 * flap_strength)))
+            painter.drawPath(flap)
         painter.restore()
+
+    def _draw_back_mesh(
+        self, painter: QPainter, top_x: float, bottom_x: float, back_top: float,
+        back_bottom: float, height: float, strength: float,
+    ) -> None:
+        """Deform the live target page into short strips on the folded leaf."""
+        width = float(self.width())
+        strip_count = 16
+        sign = -1.0 if self._forward_from_left else 1.0
+        # An outer-corner grab pulls the fold farther from its hinge, while a
+        # central grab remains restrained.  Together with y this uses the
+        # complete click origin, not merely the navigation direction.
+        horizontal_pull = 0.86 + abs(self._grab_origin.x() - 0.5) * 0.34
+        for index in range(strip_count):
+            a, b = index / strip_count, (index + 1) / strip_count
+            # Pulling close to the chosen y produces a tighter bend there.
+            bend_a = math.sin(math.pi * a) * (0.06 + abs(a - self._grab_origin.y()) * 0.13) * width * strength * horizontal_pull
+            bend_b = math.sin(math.pi * b) * (0.06 + abs(b - self._grab_origin.y()) * 0.13) * width * strength * horizontal_pull
+            outer_a = top_x + (bottom_x - top_x) * a
+            outer_b = top_x + (bottom_x - top_x) * b
+            inner_a = back_top + (back_bottom - back_top) * a + sign * bend_a
+            inner_b = back_top + (back_bottom - back_top) * b + sign * bend_b
+            y0, y1 = a * height, b * height
+            quad = QPolygonF((QPointF(outer_a, y0), QPointF(outer_b, y1), QPointF(inner_b, y1), QPointF(inner_a, y0)))
+            painter.save()
+            painter.setClipRegion(QRegion(quad.toPolygon()), Qt.IntersectClip)
+            painter.setOpacity(0.17 * strength)
+            # Source strips are deliberately real target pixels rather than a
+            # generic paper colour, so a spread never exposes a fake back.
+            self._draw_surface(painter, QRectF(0.0, y0, width, y1 - y0), self._incoming)
+            painter.restore()
 
 
 __all__ = [
