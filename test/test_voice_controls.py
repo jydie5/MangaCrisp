@@ -17,9 +17,9 @@ def test_voice_words_are_distinct_and_never_store_listening_state(tmp_path):
     assert voice_phrases(["a,b", "b"], "en") == ("next", "back")
     assert voice_phrases([" 進む ", "前へ"], "ja") == ("進む", "前へ")
     path = tmp_path / "settings.json"
-    path.write_text('{"language":"ja"}')
+    path.write_text('{"language":"ja"}', encoding="utf-8")
     save_voice_phrases(path, ["次", "前"])
-    assert json.loads(path.read_text()) == {"language": "ja", "voice_phrases": ["次", "前"]}
+    assert json.loads(path.read_text(encoding="utf-8")) == {"language": "ja", "voice_phrases": ["次", "前"]}
 
 
 def test_voice_requires_start_and_stops_when_inactive():
