@@ -7,7 +7,8 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QPoint, Qt
+from PySide6.QtCore import QElapsedTimer, QEvent, QPoint, Qt
+from PySide6.QtGui import QMouseEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QPushButton, QWidget
 
@@ -40,6 +41,47 @@ class ReaderControlsTests(ViewerWindowTestCase):
     def _show_reader(self) -> None:
         self.window.show()
         self.application.processEvents()
+
+    @patch("mangacrisp_app.viewer.prefers_reduced_motion", return_value=False)
+    def test_paper_drag_restores_or_advances_one_spread(self, _motion) -> None:
+        w = self.window
+        w.page_turn_mode = "curl"
+        w.reading_direction = "rtl"
+        self._show_reader()
+
+        def wait_for(predicate):
+            deadline = QElapsedTimer()
+            deadline.start()
+            while not predicate() and deadline.elapsed() < 4000:
+                QTest.qWait(20)
+            self.assertTrue(predicate())
+
+        wait_for(lambda: not w.resize_quality_timer.isActive() and w._interactive_turn_allowed()
+                 and len(w._page_turn_labels()) == 2)
+        saved = []
+        w.page_changed_callback = saved.append
+        for fraction, expected in [(0.25, 0), (0.33, 0), (0.65, 2), (-0.65, 0)]:
+            with self.subTest(fraction=fraction):
+                label = w.left if fraction > 0 else w.right
+                start = label.rect().center()
+                end = start + QPoint(round(w.viewport.width() * fraction), 0)
+                before = w.index
+                QTest.mousePress(label, Qt.LeftButton, pos=start)
+                # Keep the press receiver even across the spread gutter. Native
+                # cursor warping can deliver a move to another window on CI.
+                move = QMouseEvent(QEvent.MouseMove, end.toPointF(), label.mapToGlobal(end).toPointF(),
+                                   Qt.NoButton, Qt.LeftButton, Qt.NoModifier)
+                QApplication.sendEvent(label, move)
+                wait_for(lambda: w.page_turn_interactive and w.page_turn_active)
+                QTest.qWait(420)
+                w.flush_page_changed()
+                self.assertEqual(set(saved), {before})
+                QTest.mouseRelease(label, Qt.LeftButton, pos=end)
+                wait_for(lambda: not w.page_turn_active and not w.page_turn_waiting)
+                self.assertEqual(w.index, expected)
+                w.flush_page_changed()
+                self.assertEqual(saved[-1], expected)
+                saved.clear()
 
     def test_reader_controls_have_stable_action_and_choice_groups(self) -> None:
         self.assertFalse(hasattr(self.window, "action_bar"))

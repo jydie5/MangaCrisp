@@ -169,6 +169,7 @@ class PageTurnLayer(QWidget):
     """
 
     finished = Signal()
+    interactive_finished = Signal(bool)
 
     def __init__(self, viewport: QWidget) -> None:
         super().__init__(viewport)
@@ -190,6 +191,12 @@ class PageTurnLayer(QWidget):
         self._paper_texture = True
         self._paper_shadows = True
         self._grab_origin = QPointF(0.5, 0.78)
+        self._interactive = False
+        self._interactive_progress = 0.0
+        self._interactive_vertical = 0.0
+        self._settle_from = 0.0
+        self._settle_to = 0.0
+        self._settle_interactive = False
         self._frame_window: QWindow | None = None
         self._frame_timer = QTimer(self)
         self._frame_timer.setTimerType(Qt.PreciseTimer)
@@ -265,6 +272,8 @@ class PageTurnLayer(QWidget):
             return False
 
         self._stop_clock()
+        self._interactive = False
+        self._settle_interactive = False
         self._incoming = incoming
         self._mode = mode
         self._forward_from_left = bool(forward_from_left)
@@ -289,10 +298,70 @@ class PageTurnLayer(QWidget):
         self.update()
         return True
 
+    def begin_interactive(
+        self,
+        incoming: QPixmap,
+        mode: str = "curl",
+        forward_from_left: bool = True,
+        progress: float = 0.0,
+    ) -> bool:
+        """Show a page turn at a caller-controlled position.
+
+        The reader owns the drag gesture and calls :meth:`set_interactive` for
+        each mouse move.  This keeps the image and the page index transaction
+        in the reader while allowing the paper to follow the pointer.
+        """
+
+        if mode != "curl":
+            raise ValueError("interactive turns require curl mode")
+        if self._outgoing.isNull() or not isinstance(incoming, QPixmap) or incoming.isNull():
+            return False
+        self._stop_clock()
+        self._incoming = incoming
+        self._mode = mode
+        self._forward_from_left = bool(forward_from_left)
+        self._interactive = True
+        self._settle_interactive = False
+        self.set_interactive(progress)
+        self.setGeometry(self.parentWidget().rect() if self.parentWidget() else self.rect())
+        self.raise_()
+        self.show()
+        self.update()
+        return True
+
+    def set_interactive(self, progress: float, vertical: float = 0.0) -> None:
+        """Update a live curl from a normalized horizontal and vertical drag."""
+
+        self._interactive_progress = max(0.0, min(1.0, float(progress)))
+        self._interactive_vertical = max(-1.0, min(1.0, float(vertical)))
+        self.update()
+
+    def settle_interactive(self, commit: bool) -> bool:
+        """Animate from the release position back or on to the next page."""
+
+        if not self._interactive or self._incoming.isNull():
+            return False
+        self._interactive = False
+        self._settle_interactive = True
+        self._settle_from = self._interactive_progress
+        self._settle_to = 1.0 if commit else 0.0
+        remaining = abs(self._settle_to - self._settle_from)
+        speed = TURN_SPEED_MULTIPLIERS.get(self._turn_speed, 1.0)
+        self._duration_ms = round((130 + 160 * math.sqrt(remaining)) * speed)
+        self._elapsed.start()
+        self._end_timer.start(self._duration_ms)
+        self._frame_timer.start()
+        self.update()
+        return True
+
     def cancel(self) -> None:
         """Stop a turn and release both surfaces without emitting ``finished``."""
 
         self._stop_clock()
+        self._interactive = False
+        self._settle_interactive = False
+        self._interactive_progress = 0.0
+        self._interactive_vertical = 0.0
         self._incoming = QPixmap()
         self._outgoing = QPixmap()
         self.hide()
@@ -314,6 +383,14 @@ class PageTurnLayer(QWidget):
             self._frame_window = None
 
     def _frame_progress(self) -> float:
+        if self._settle_interactive:
+            if self._duration_ms <= 0 or not self._elapsed.isValid():
+                return self._settle_to
+            elapsed = min(1.0, self._elapsed.nsecsElapsed() / (self._duration_ms * 1_000_000))
+            eased = elapsed * elapsed * (3.0 - 2.0 * elapsed)
+            return self._settle_from + (self._settle_to - self._settle_from) * eased
+        if self._interactive:
+            return self._interactive_progress
         if self._duration_ms <= 0 or not self._elapsed.isValid():
             return 1.0
         elapsed = min(1.0, self._elapsed.nsecsElapsed() / (self._duration_ms * 1_000_000))
@@ -322,6 +399,11 @@ class PageTurnLayer(QWidget):
 
     def _finish(self) -> None:
         if not self._elapsed.isValid():
+            return
+        if self._settle_interactive:
+            committed = self._settle_to >= 0.5
+            self.cancel()
+            self.interactive_finished.emit(committed)
             return
         self.cancel()
         self.finished.emit()
@@ -343,7 +425,7 @@ class PageTurnLayer(QWidget):
                 return
             progress = self._frame_progress()
             if self._mode == "curl":
-                self._paint_curl(painter, progress, width, height)
+                self._paint_curl(painter, progress, width, height, self._interactive_vertical)
             elif self._mode == "fade":
                 self._paint_fade(painter, progress, width, height)
             else:
@@ -377,7 +459,10 @@ class PageTurnLayer(QWidget):
         self._draw_surface(painter, target, self._incoming)
         painter.restore()
 
-    def _paint_curl(self, painter: QPainter, progress: float, width: float, height: float) -> None:
+    def _paint_curl(
+        self, painter: QPainter, progress: float, width: float, height: float,
+        vertical_twist: float = 0.0,
+    ) -> None:
         # The incoming surface is the paper underneath.  A single crease moves
         # continuously from the free lower corner to the opposite top edge;
         # using one power curve for the top intercept keeps the opening corner
@@ -459,13 +544,16 @@ class PageTurnLayer(QWidget):
         # are individually clipped and shifted around the press vertical
         # coordinate: this is a low-cost curved strip mesh, not a rigid card
         # rotation.  It keeps ink recognisable while the paper turns.
-        self._draw_back_mesh(painter, top_x, bottom_x, back_top, back_bottom, height, flap_strength)
+        self._draw_back_mesh(
+            painter, top_x, bottom_x, back_top, back_bottom, height, flap_strength,
+            vertical_twist=vertical_twist,
+        )
         painter.setOpacity(1.0)
         gradient = QLinearGradient(edge_top_x, edge_top_y, back_bottom, height)
         paper = PAPER_TINT_COLORS[self._paper_tint]
         gradient.setColorAt(0.0, QColor(paper.red(), paper.green(), paper.blue(), round(92 * flap_strength)))
         gradient.setColorAt(0.55, QColor(190, 190, 190, round(72 * flap_strength)))
-        gradient.setColorAt(1.0, QColor(48, 48, 48, round((106 if self._paper_shadows else 42) * flap_strength)))
+        gradient.setColorAt(1.0, QColor(48, 48, 48, round((72 if self._paper_shadows else 30) * flap_strength)))
         painter.fillPath(flap, gradient)
         if self._paper_texture:
             painter.setPen(QColor(255, 255, 255, round(18 * flap_strength)))
@@ -481,7 +569,7 @@ class PageTurnLayer(QWidget):
 
     def _draw_back_mesh(
         self, painter: QPainter, top_x: float, bottom_x: float, back_top: float,
-        back_bottom: float, height: float, strength: float,
+        back_bottom: float, height: float, strength: float, *, vertical_twist: float = 0.0,
     ) -> None:
         """Deform the live target page into short strips on the folded leaf."""
         width = float(self.width())
@@ -500,6 +588,10 @@ class PageTurnLayer(QWidget):
             outer_b = top_x + (bottom_x - top_x) * b
             inner_a = back_top + (back_bottom - back_top) * a + sign * bend_a
             inner_b = back_top + (back_bottom - back_top) * b + sign * bend_b
+            twist_a = vertical_twist * math.sin(math.pi * a) * width * 0.10 * strength
+            twist_b = vertical_twist * math.sin(math.pi * b) * width * 0.10 * strength
+            inner_a += twist_a
+            inner_b += twist_b
             y0, y1 = a * height, b * height
             quad = QPolygonF((QPointF(outer_a, y0), QPointF(outer_b, y1), QPointF(inner_b, y1), QPointF(inner_a, y0)))
             painter.save()
