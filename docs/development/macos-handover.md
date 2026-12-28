@@ -7,6 +7,12 @@ the Windows work merged through PR #27. The receiving Mac must continue from
 the current `origin/main`; it must not restore an older macOS checkout over the
 shared files.
 
+## macOS Beta 0.7.1b0.9 (2026-12-28)
+
+[Release and checks](../releases/macos-beta-0.7.1b0.9.md) · [Platform checklist](reader-parity.ja.md) · [Build flags and wheel targets](../../packaging/macos/README.md)
+
+Application source matches main `61db0ea`. Verify interactive curl, segment pairing, large books and read-only WebDAV on Windows and Linux before packaging. OpenCV is optional. The speech bridge is Mac-only. Live speech and a physical NAS remain untested. Keep EPUB out of this release. The iOS preview contains media only.
+
 ## macOS Beta 0.7.1b0.8 — [published December 24, 2026](../releases/macos-beta-0.7.1b0.8.md)
 
 App source `3331f6a` on `core/auto-resume`, based on main `3ec97f0`. The accepted app source matches the release tag on main. Mac human acceptance passed. Both published files matched the local artifacts on download. The Mac beta remains ad-hoc signed and unnotarized. Gatekeeper assessment returned 3. Prior Windows and Linux downloads are unchanged.

@@ -1,6 +1,6 @@
 # Reading large ZIP and CBZ books
 
-These changes are for local development builds. Existing library entries and
+These changes ship in macOS Beta b0.9. Existing library entries and
 previously extracted pages remain usable without conversion.
 
 For a single-volume ZIP or CBZ of at least 128 MiB, or more than 1,500 MiB of

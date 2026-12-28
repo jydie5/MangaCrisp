@@ -1,5 +1,7 @@
 # UI screenshots
 
+The b0.9 reader settings in both languages and the [Mac drag preview](mac-paper-turn.png) use the actual Qt reader on Apple Silicon with the isolated Pepper&Carrot demo described below. For these captures, select Page curl in the demo reader. The preview holds a left-button drag from the right leaf toward the left at 46% of the viewport width. The remaining desktop gallery includes earlier builds.
+
 The English images in this directory and Japanese images in `ja/` show
 MangaCrisp's shared UI rendered on macOS 27.0.1 (build 26A434), Apple Silicon,
 with Python 3.13.6 and PySide6/Qt 6.11.1. The gallery was refreshed for
