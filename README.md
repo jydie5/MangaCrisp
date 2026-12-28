@@ -31,6 +31,15 @@ Recorded in the iPhone Duo Simulator with our Quality Lab demo. [Still frame](do
 
 People and AI build MangaCrisp together. We read on real devices and describe what feels awkward, then work with AI to revise the interaction, implement it and write tests. The next round starts with a book in hand.
 
+## Turn a page on Mac
+
+![Dragging a page of the public demo on macOS](docs/images/mac-paper-turn.png)
+
+- **Image quality.** Try Fast for 2× OpenCV enlargement and Natural for AI enhancement. Press `O` to compare fine lines with the original.
+- **Spreads.** Adjust a misaligned section with −1 or +1 without shifting earlier pages.
+- **Cloud & NAS.** Browse folders mounted in Finder or use read-only HTTPS WebDAV. Imported books have a local reading copy.
+- **Voice paging.** Turn it on in Reading Settings on Macs with on-device speech recognition. It starts off.
+
 ## Desktop gallery
 
 ![Refreshed bookshelf containing only freely licensed demo comics](docs/images/bookshelf.png)
@@ -76,9 +85,9 @@ Trust only funding links published in this repository.
 
 The standalone build does not require Python, uv, or Terminal.
 
-### [Download MangaCrisp for macOS (Apple Silicon) — Beta 0.7.1b0.8](https://github.com/jydie5/MangaCrisp/releases/download/macos-beta-0.7.1b0.8/MangaCrisp-v0.7.1b0.8-macos-apple-silicon-standalone.zip)
+### [Download MangaCrisp for macOS (Apple Silicon) — Beta 0.7.1b0.9](https://github.com/jydie5/MangaCrisp/releases/download/macos-beta-0.7.1b0.9/MangaCrisp-v0.7.1b0.9-macos-apple-silicon-standalone.zip)
 
-Quit while reading and the next launch opens the same book at your saved page or vertical scroll position. Your first launch after upgrading opens the shelf. [Mac release notes](docs/releases/macos-beta-0.7.1b0.8.md)
+Choose **P → Page curl** in Reading Settings. Drag across a fitted page to peek at the next one. [Mac release notes](docs/releases/macos-beta-0.7.1b0.9.md)
 
 1. Download the standalone ZIP from the link above.
 2. Unzip it and move `MangaCrisp.app` to Applications.
@@ -128,7 +137,7 @@ recorded in the [release notes](docs/releases/linux-preview-0.7.1b0.4.md),
 5. Press Left Arrow or Space to advance in the default right-bound mode.
 
 MangaCrisp keeps the source archive untouched. New installations store an
-extracted reading copy in `~/MangaCrisp Library`. For existing RAIV for mac
+independent reading copy in `~/MangaCrisp Library`. For existing RAIV for mac
 users, the previous default `~/RAIV Library` is renamed to this location on
 first launch. A custom library location selected by the user is left unchanged.
 
@@ -242,6 +251,7 @@ Pages at or above the default 2234-pixel height threshold are left unchanged.
 | Mode | Purpose |
 |---|---|
 | Original | Display the source image without enhancement |
+| Fast (Mac b0.9) | Enlarge 2× with OpenCV |
 | Natural | Balance line clarity and screentone preservation |
 | Cleaning | More strongly reduce scan and compression artifacts |
 | High quality | Prioritize output quality over processing time |
@@ -301,7 +311,7 @@ settings, full screen, bookshelf, and help. Click outside the panel to close
 it.
 
 For right-bound manga, the left side advances and the right side goes back.
-Left-bound comics use the opposite mapping. Dragging does not turn a page.
+Left-bound comics use the opposite mapping. On Mac b0.9, choose Page curl and fit the page to the window. Hold the left mouse button and drag horizontally. Release up to halfway to return, drag farther or flick to turn. Dragging a zoomed page still pans the image.
 In full screen the mouse cursor disappears after two seconds without input
 and comes back as soon as you move the mouse or press a key.
 
@@ -356,10 +366,7 @@ beside and inside every archive.
 Windows locations are listed in [INSTALL.windows.md](INSTALL.windows.md) and
 Linux locations in [INSTALL.linux.md](INSTALL.linux.md).
 
-The managed library is an intentional reading copy: an imported archive keeps
-its original file plus extracted pages, while a PDF keeps its original and
-cover. It can therefore be close to, or temporarily larger than, the source
-books. Removing a book from the bookshelf deletes that managed copy and its
+Mac b0.9 stores a single-volume ZIP or CBZ compressed if it is at least 128 MiB or its images expand beyond 1,500 MiB. [Large ZIP details](docs/development/large-zip.md). For most other archives, the library stores both the original and extracted pages. PDFs are stored with a cover. Allow space for these copies and temporary files. Removing a book from the bookshelf deletes that managed copy and its
 reading state, but never deletes the source ZIP, RAR, or PDF.
 
 PDF render and AI enhancement caches are disposable. Each cache is limited to

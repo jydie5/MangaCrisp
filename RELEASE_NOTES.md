@@ -1,3 +1,11 @@
+# macOS Beta 0.7.1b0.9 — Interactive paper turns / 紙めくり（2026-12-28）
+
+Choose Page curl and drag a fitted page to peek, release or turn. Try Fast correction and read large ZIPs without unpacking the entire book up front.
+
+「紙めくり」を選び、全体表示で横にドラッグ。途中で離すと元のページに戻ります。OpenCVの高速補正、区間ごとの見開き調整、大容量ZIPの遅延展開にも対応しました。
+
+[配布と検証 / Release details](docs/releases/macos-beta-0.7.1b0.9.md)
+
 # macOS Beta 0.7.1b0.8 — Resume reading on startup / 起動時に読書を自動再開 (2026-12-24)
 
 Quit with a library book open to resume it next time. To always start on the shelf,

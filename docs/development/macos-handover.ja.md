@@ -6,7 +6,13 @@ Windows側の作業がPR #27まで先行したあと、macOSでMangaCrisp開発�
 引き継ぎです。Macでは必ず最新の`origin/main`から続けてください。古いMac側チェックアウトで
 共有ファイルを上書きしてはいけません。
 
-## 現在のMacリリース（2026-12-24）
+## macOS Beta 0.7.1b0.9（2026-12-28）
+
+[リリース手順と結果](../releases/macos-beta-0.7.1b0.9.md) · [他OS向けの確認項目](reader-parity.ja.md) · [ビルド方法](../../packaging/macos/README.md)
+
+アプリのソースはmainの `61db0ea`。共通の紙めくり、区間ずらし、大容量書庫と読み取り専用WebDAVはWindows・Linuxでも実機確認が必要。OpenCVはオプションで、音声ブリッジはMac用。音声での実操作と家庭内NASは未確認。EPUBは含めない。iOSは開発画面だけを掲載し、配布物・ソースは別管理。
+
+## 前回のMacリリース（2026-12-24）
 
 [Apple Silicon版 b0.8](../releases/macos-beta-0.7.1b0.8.md) から起動時の自動再開が既定でオンです。
 実装は PR #99。自動テスト512件とサブテスト12件が成功、8件をスキップしました。Mac実機での利用者確認も合格しました。
