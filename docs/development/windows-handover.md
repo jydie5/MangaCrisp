@@ -1,6 +1,55 @@
 # Windows development handover
 
-Start with the [automatic resume handover for Windows and Linux (日本語)](auto-resume-platform-handover.ja.md). The Mac b0.8 release includes these shared changes. Native acceptance and packaging on this platform remain pending.
+## Windows Preview b0.11 (2026-12-28)
+
+[Published preview](https://github.com/jydie5/MangaCrisp/releases/tag/windows-preview-0.7.1b0.11)
+from the main tree at 61db0ea ([verification and SHA-256](../releases/windows-preview-0.7.1b0.11.md)).
+All four downloaded assets matched the local CI artifacts and GitHub digests.
+Windows desktop EXE: Natural completed 7/7 color demo pages, a drag advanced
+to pages 2–3 and a restart restored the spread and Page curl setting.
+A separate 148 MiB synthetic CBZ test materialized only four distinct pages
+across six requests with the source offline. Live network shares were not tested.
+
+The verified 380-file app was moved into place, retaining the previous app
+for rollback. Recursive cleanup was blocked by local policy (0 bytes reclaimed;
+294,290,793 bytes of CI, download and isolated demo data remain under build/windows).
+The installed EXE passed its isolated startup smoke test. Repeat after cleanup.
+Open: clean account, Intel and AMD GPUs. No Mac Fast mode or voice control.
+
+See also the [automatic resume handover (日本語)](auto-resume-platform-handover.ja.md).
+
+## Windows Preview b0.10 (2026-12-24)
+
+[Windows Preview b0.10](https://github.com/jydie5/MangaCrisp/releases/tag/windows-preview-0.7.1b0.10)
+was published from main 188c53d by [Windows CI](https://github.com/jydie5/MangaCrisp/actions/runs/51486973401).
+The automated build, distribution audit and extracted ZIP startup passed.
+All four downloaded files matched their GitHub API digests. The 110,318,997-byte
+ZIP also matched the checksum file and manifest. Its SHA-256 is
+`8d6cb31c877cfb4f88f3b47cd4221f8ff7e788f8ed50ce6f688f34441666406f`.
+Removed verification copies and temporary notes (110,326,304 bytes).
+The local build below passed isolated installed startup again after cleanup.
+Manual acceptance, clean-account and Intel/AMD checks remain open.
+
+## Windows local automatic resume build (2026-12-24)
+
+Built and installed main 188c53d on Windows x64 build 26340, Python 3.13.6,
+PySide6 6.11.1, RTX 2070 SUPER, 96 DPI (100% on the test window).
+Qt offscreen suite passed with 511 tests, 9 skips and 12 subtests passed.
+The 380-file preview passed the distribution audit and sanitized ZIP startup.
+Local ZIP SHA-256 is
+`91a9ecdd80822f39ddf38b2c3206dc867468c195ce8f98d42e302788368f85cb`.
+
+The extracted executable and the installed copy after cleanup both passed
+automated native checks with a disposable image folder. First launch opened
+the shelf. A seeded book reopened twice across normal window closes.
+`--bookshelf` skipped resume without disabling it. Moving the folder returned
+to the shelf and cleared the saved ID. Page and vertical offsets were covered
+by the shared tests. Manual checks were waived. Separate clean-account,
+Intel and AMD checks remain open.
+
+Removed the build tree, extracted source, duplicate app and test profile,
+reclaiming 319,863,394 bytes. Kept the previous installation for rollback
+and retained the preview ZIP, checksum, manifest, audit and logs.
 
 ## Windows Preview b0.9 (2026-12-12)
 

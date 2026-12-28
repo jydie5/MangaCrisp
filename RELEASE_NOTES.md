@@ -1,3 +1,9 @@
+# Windows Preview 0.7.1b0.11 — Interactive paper turns / 紙めくり（2026-12-28）
+
+Drag a fitted page to turn it and read large ZIP/CBZ books without extracting every page up front. Startup resume from b0.10 is included.
+
+Windowsでも全体表示でのドラッグによる紙めくりと、大容量ZIP・CBZの必要なページだけの展開に対応しました。[Details / 詳細](docs/releases/windows-preview-0.7.1b0.11.md)
+
 # macOS Beta 0.7.1b0.9 — Interactive paper turns / 紙めくり（2026-12-28）
 
 Choose Page curl and drag a fitted page to peek, release or turn. Try Fast correction and read large ZIPs without unpacking the entire book up front.

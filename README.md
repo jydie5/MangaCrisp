@@ -100,18 +100,20 @@ All versions and the SHA-256 checksum are available on the
 
 ### Windows development preview
 
-**[Download Windows 10/11 x64 Preview 0.7.1b0.9](https://github.com/jydie5/MangaCrisp/releases/download/windows-preview-0.7.1b0.9/MangaCrisp-0.7.1b0-windows-x64-portable-preview.zip)**
+**[Download Windows 10/11 x64 Preview 0.7.1b0.11](https://github.com/jydie5/MangaCrisp/releases/download/windows-preview-0.7.1b0.11/MangaCrisp-0.7.1b0-windows-x64-portable-preview.zip)**
 
 - Open Reading Settings (default `P`) → [Vertical](docs/development/vertical-reader.md). Scroll or drag; reopen a book to resume within the page.
 - Edit 13 [Reader shortcuts](docs/development/reader-shortcuts.md) in the same panel. To recover, click the page center → Settings, restore defaults and save.
 - Use **…** on the shelf to recheck locations or list possible duplicates. Right-click a missing external image or image folder to relink it. No automatic deletion.
 
-Automated preview verification only; visual acceptance is pending.
+- **New in b0.11:** Choose **P → Page turn effect → Page curl** and drag horizontally to peek or turn. Large ZIP/CBZ books stay compressed. Startup resume is included from b0.10.
+
+Tested on Windows: color correction (Natural), drag to turn and resume after restart. Mac Fast (OpenCV) and voice controls are not bundled.
 
 Python, uv, CUDA, and an installer are not required. The unsigned package bundles
 the pinned Zig-built Real-CUGAN engine and 7-Zip. Intel/AMD engine-matched Vulkan
 and separate clean-account evidence remain stable-release requirements.
-See [release notes](docs/releases/windows-preview-0.7.1b0.9.md) and
+See [release notes](docs/releases/windows-preview-0.7.1b0.11.md) and
 [Windows installation](INSTALL.windows.md).
 
 ### Linux (Ubuntu) preview
@@ -141,7 +143,7 @@ independent reading copy in `~/MangaCrisp Library`. For existing RAIV for mac
 users, the previous default `~/RAIV Library` is renamed to this location on
 first launch. A custom library location selected by the user is left unchanged.
 
-### Resume reading on startup (Mac b0.8)
+### Resume reading on startup (Mac b0.8+, Windows b0.10+)
 
 Quit while reading a book from your shelf and the next launch opens that book
 at the saved page, including your position within a page in Vertical mode.
@@ -311,7 +313,7 @@ settings, full screen, bookshelf, and help. Click outside the panel to close
 it.
 
 For right-bound manga, the left side advances and the right side goes back.
-Left-bound comics use the opposite mapping. On Mac b0.9, choose Page curl and fit the page to the window. Hold the left mouse button and drag horizontally. Release up to halfway to return, drag farther or flick to turn. Dragging a zoomed page still pans the image.
+Left-bound comics use the opposite mapping. On Mac b0.9 and Windows b0.11, choose Page curl and fit the page to the window. Hold the left mouse button and drag horizontally. Release up to halfway to return, drag farther or flick to turn. Dragging a zoomed page still pans the image.
 In full screen the mouse cursor disappears after two seconds without input
 and comes back as soon as you move the mouse or press a key.
 
@@ -366,7 +368,7 @@ beside and inside every archive.
 Windows locations are listed in [INSTALL.windows.md](INSTALL.windows.md) and
 Linux locations in [INSTALL.linux.md](INSTALL.linux.md).
 
-Mac b0.9 stores a single-volume ZIP or CBZ compressed if it is at least 128 MiB or its images expand beyond 1,500 MiB. [Large ZIP details](docs/development/large-zip.md). For most other archives, the library stores both the original and extracted pages. PDFs are stored with a cover. Allow space for these copies and temporary files. Removing a book from the bookshelf deletes that managed copy and its
+Mac b0.9 and Windows b0.11 store a single-volume ZIP or CBZ compressed if it is at least 128 MiB or its images expand beyond 1,500 MiB. [Large ZIP details](docs/development/large-zip.md). For most other archives, the library stores both the original and extracted pages. PDFs are stored with a cover. Allow space for these copies and temporary files. Removing a book from the bookshelf deletes that managed copy and its
 reading state, but never deletes the source ZIP, RAR, or PDF.
 
 PDF render and AI enhancement caches are disposable. Each cache is limited to

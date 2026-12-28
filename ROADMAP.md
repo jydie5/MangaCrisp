@@ -1,5 +1,7 @@
 # MangaCrisp Roadmap
 
+2026-12-28: [Windows Preview b0.11](docs/releases/windows-preview-0.7.1b0.11.md) でドラッグによる紙めくり、大容量ZIP・CBZの遅延展開を公開。起動時の読書再開を含めてWindows実機で確認。OpenCV高速補正と音声操作はWindows配布版に未同梱。
+
 この文書は、公開後の機能追加と修正をユーザー価値単位で管理します。実装中の詳細はGitHub IssueとDraft Pull Requestで追跡します。
 
 ## 2026-12-12 Windows Preview b0.9
