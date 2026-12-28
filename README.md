@@ -15,19 +15,21 @@ MangaCrisp began as RAIV for mac, an independent implementation inspired by
 [nalltama/RAIV](https://github.com/nalltama/RAIV). It is not an official release
 of the original RAIV project and now follows its own product direction.
 
-## iPhone development preview
+## iOS in development
 
-“I want to turn the page with a shorter flick.” That observation from reading on a real phone led us to shorten the gesture. If a spread falls out of alignment, a tap in the center lets you shift the pairing by one page.
+**Screenshots and animation only.** The iOS app and its source code are not distributed here.
 
-People and AI build MangaCrisp together. We read on real devices and describe what feels awkward, then work with AI to revise the interaction, implement it and write tests. The next round starts with a book in hand.
+Peek at the next page and let go. A slow drag settles back unless you pass halfway. A quick flick or a tap near the edge still turns the page.
 
 <p align="center">
-  <img src="docs/images/iphone/shelf.jpg" width="30%" alt="Series shelf with Continue Reading">
-  <img src="docs/images/iphone/turn.jpg" width="30%" alt="A page held partway through a turn">
-  <img src="docs/images/iphone/panel.jpg" width="30%" alt="Reading controls opened with a center tap">
+  <img src="docs/images/iphone/duo-reader.png" width="30%" alt="Opening page of the Quality Lab demo">
+  <img src="docs/images/iphone/duo-turn.gif" width="30%" alt="Page curl animation from the reader">
+  <img src="docs/images/iphone/duo-settings.png" width="30%" alt="Reader settings for paper, speed and shadows">
 </p>
 
-Captured in the iPhone 17 Simulator. The iPhone app is in development and has no public download yet. Artwork by David Revoy from *Pepper&Carrot* (CC BY 4.0). [Capture notes and artwork credits](docs/images/README.md#iphone-preview)
+Recorded in the iPhone Duo Simulator with our Quality Lab demo. [Still frame](docs/images/iphone/duo-turn.png) · [Bookshelf, reading panel and credits](docs/images/README.md#iphone-preview)
+
+People and AI build MangaCrisp together. We read on real devices and describe what feels awkward, then work with AI to revise the interaction, implement it and write tests. The next round starts with a book in hand.
 
 ## Desktop gallery
 

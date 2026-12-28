@@ -62,7 +62,24 @@ AI補正は撮影時には実行せず、画面デザインを再現可能な形
 
 ## iPhone preview
 
-The Japanese screens in [iphone/](iphone/) show an unreleased native iOS build running on the iPhone 17 Simulator. A separate demo library contains only the three [redistributable archives](../../demo/). The gallery uses generated reading positions and the warm paper setting. The debug launch fixture holds the reader's own page curl partway through a turn for a repeatable capture. It also opens the ordinary reading panel. The images were resized and JPEG-compressed for the README. The timing visible in the panel is one simulator sample.
+The README shows the iPhone Duo Simulator running the development reader on the
+[Quality Lab pages](../../demo/ATTRIBUTION.md#mangacrisp-quality-lab-demo-pages).
+The [3.8-second GIF](iphone/duo-turn.gif) was sampled from a simulator recording
+at 10 fps. It illustrates the gesture and does not measure on-device frame rate.
+[Still frame](iphone/duo-turn.png) · [Reading settings](iphone/duo-settings.png)
+
+iPhone Duoシミュレーターの画面は、本プロジェクトの画質比較デモを使用しています。
+GIFは掲載用に縮小し、毎秒10コマに変換しました。実機の描画速度とは異なります。
+
+### Earlier iPhone 17 gallery
+
+<p align="center">
+  <img src="iphone/shelf.jpg" width="30%" alt="Bookshelf">
+  <img src="iphone/turn.jpg" width="30%" alt="Partial page turn">
+  <img src="iphone/panel.jpg" width="30%" alt="Reading panel">
+</p>
+
+These three Japanese screenshots show an unreleased native iOS build running on the iPhone 17 Simulator. A separate demo library contains only the three [redistributable archives](../../demo/). The gallery uses generated reading positions and the warm paper setting. The debug launch fixture holds the reader's own page curl partway through a turn for a repeatable capture. It also opens the ordinary reading panel. The images were resized and JPEG-compressed for the README. The timing visible in the panel is one simulator sample.
 
 開発中のiPhone版をiPhone 17シミュレーターで撮影しました。デモ用の本棚に収録した3冊と読書位置は撮影専用です。紙めくりはアプリの描画処理を途中で止めて撮影しています。画像は掲載用に縮小し、JPEGに変換しました。読書パネルの処理時間はシミュレーターでの一例です。
 
