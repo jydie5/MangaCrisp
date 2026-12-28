@@ -17,6 +17,7 @@ from tempfile import TemporaryDirectory
 
 from PIL import Image
 
+from mangacrisp_app import fast_correction
 from mangacrisp_app.archive_utils import discover_samples
 from mangacrisp_app.branding import (
     APP_BUNDLE_IDENTIFIER,
@@ -41,7 +42,6 @@ from mangacrisp_app.engine_utils import (
     realcugan_executable,
     run_realcugan,
 )
-from mangacrisp_app import fast_correction
 from mangacrisp_app.i18n import initialize_language, tr
 from mangacrisp_app.library import Bookmark, migrate_legacy_application_state
 from mangacrisp_app.page_provider import open_pages_for_viewer
@@ -604,6 +604,8 @@ class SpreadWindow(QMainWindow):
         self.mouse_press_button = None
         self.mouse_press_global_position = None
         self.mouse_last_global_position = None
+        self.mouse_press_time = None
+        self.mouse_last_position_time = None
         self.mouse_dragging = False
         self.suppress_next_mouse_release = False
         self.reading_page_input_dirty = False
@@ -639,6 +641,13 @@ class SpreadWindow(QMainWindow):
         self.page_turn_old_surface = None
         self.page_turn_forward_from_left = False
         self.page_turn_origin = None
+        self.page_turn_previous_index: int | None = None
+        self.page_turn_interactive = False
+        self.page_turn_interactive_released = False
+        self.page_turn_interactive_commit = False
+        self.page_turn_interactive_progress = 0.0
+        self.page_turn_interactive_vertical = 0.0
+        self.page_turn_interactive_sign = 1.0
         self.preview_page_index: int | None = None
         self._page_turn_force_instant = False
         self.resize_quality_delay_ms = 180
@@ -765,6 +774,9 @@ class SpreadWindow(QMainWindow):
         finished = getattr(layer, "finished", None)
         if finished is not None and hasattr(finished, "connect"):
             finished.connect(self._page_turn_finished)
+        interactive_finished = getattr(layer, "interactive_finished", None)
+        if interactive_finished is not None and hasattr(interactive_finished, "connect"):
+            interactive_finished.connect(self._interactive_page_turn_finished)
 
     def build_controls(self) -> QWidget:
         scroll = QScrollArea(self)
@@ -2062,6 +2074,8 @@ class SpreadWindow(QMainWindow):
                 self.mouse_press_button = event.button()
                 self.mouse_press_global_position = event.globalPosition()
                 self.mouse_last_global_position = event.globalPosition()
+                self.mouse_press_time = time.monotonic()
+                self.mouse_last_position_time = self.mouse_press_time
                 self.mouse_dragging = False
                 return True
             if event.type() == QEvent.MouseMove and self.mouse_press_button is not None:
@@ -2072,8 +2086,14 @@ class SpreadWindow(QMainWindow):
                         + abs(current_position.y() - self.mouse_press_global_position.y())
                     )
                     if moved > CLICK_DRAG_TOLERANCE_PX:
+                        delta = current_position - self.mouse_press_global_position
+                        if self.mouse_press_button == Qt.LeftButton and not self.mouse_dragging:
+                            self._begin_interactive_drag(self.mouse_press_global_position, delta.x(), delta.y())
                         self.mouse_dragging = True
-                if self.mouse_dragging and self.mouse_press_button == Qt.LeftButton:
+                if self.mouse_dragging and self.page_turn_interactive:
+                    delta = current_position - self.mouse_press_global_position
+                    self._update_interactive_drag(delta.x(), delta.y())
+                elif self.mouse_dragging and self.mouse_press_button == Qt.LeftButton:
                     self.cancel_page_turn()
                     previous_position = self.mouse_last_global_position or current_position
                     self.viewport.pan_by(
@@ -2081,6 +2101,7 @@ class SpreadWindow(QMainWindow):
                         round(current_position.y() - previous_position.y()),
                     )
                 self.mouse_last_global_position = current_position
+                self.mouse_last_position_time = time.monotonic()
                 return True
             if event.type() == QEvent.MouseButtonRelease and event.button() in {Qt.LeftButton, Qt.RightButton}:
                 if self.suppress_next_mouse_release:
@@ -2096,6 +2117,21 @@ class SpreadWindow(QMainWindow):
                     + abs(release_position.y() - self.mouse_press_global_position.y())
                 )
                 dragged = self.mouse_dragging
+                now = time.monotonic()
+                elapsed = now - (self.mouse_press_time or now)
+                if dragged and self.page_turn_interactive:
+                    delta = release_position - (self.mouse_press_global_position or release_position)
+                    recent_velocity = None
+                    if self.mouse_last_global_position is not None and self.mouse_last_position_time is not None:
+                        segment = release_position - self.mouse_last_global_position
+                        segment_elapsed = now - self.mouse_last_position_time
+                        if segment_elapsed > 0:
+                            signed_segment = segment.x() * self.page_turn_interactive_sign
+                            if segment_elapsed > 0.09:
+                                recent_velocity = 0.0
+                            elif signed_segment:
+                                recent_velocity = signed_segment / max(0.008, segment_elapsed)
+                    self._finish_interactive_drag(delta.x(), elapsed, recent_velocity)
                 self.clear_mouse_press()
                 if dragged or moved > CLICK_DRAG_TOLERANCE_PX:
                     return True
@@ -2148,6 +2184,8 @@ class SpreadWindow(QMainWindow):
         self.mouse_press_button = None
         self.mouse_press_global_position = None
         self.mouse_last_global_position = None
+        self.mouse_press_time = None
+        self.mouse_last_position_time = None
         self.mouse_dragging = False
 
     def _page_turn_animation_mode(self) -> str | None:
@@ -2281,11 +2319,26 @@ class SpreadWindow(QMainWindow):
             layer.set_grab_origin(self.page_turn_origin)
             layer.show()
             layer.raise_()
-            started = layer.play(
-                incoming,
-                self.page_turn_mode,
-                self.page_turn_forward_from_left,
-            )
+            if self.page_turn_interactive:
+                started = layer.begin_interactive(
+                    incoming,
+                    "curl",
+                    self.page_turn_forward_from_left,
+                    self.page_turn_interactive_progress,
+                )
+                if started:
+                    layer.set_interactive(
+                        self.page_turn_interactive_progress,
+                        self.page_turn_interactive_vertical,
+                    )
+                    if self.page_turn_interactive_released:
+                        layer.settle_interactive(self.page_turn_interactive_commit)
+            else:
+                started = layer.play(
+                    incoming,
+                    self.page_turn_mode,
+                    self.page_turn_forward_from_left,
+                )
             if started is False:
                 self._page_turn_wait_timeout()
         except (RuntimeError, TypeError, ValueError):
@@ -2308,10 +2361,119 @@ class SpreadWindow(QMainWindow):
         self.page_turn_active = False
         self.page_turn_old_surface = None
         self.page_turn_origin = None
+        self.page_turn_previous_index = None
+
+    def _interactive_turn_allowed(self) -> bool:
+        """Return whether a mouse drag may become a physical paper turn."""
+
+        return (
+            self.page_layout_mode != "vertical"
+            and not self.page_turn_active and not self.page_turn_waiting
+            and self._page_turn_animation_mode() == "curl"
+            and self._page_turn_surface_ready()
+        )
+
+    def _interactive_turn_step_for_delta(self, delta_x: float) -> int:
+        forward_physical = delta_x > 0
+        forward_semantic = forward_physical if self.reading_direction == "rtl" else not forward_physical
+        return self.page_turn_step() if forward_semantic else -self.page_turn_step()
+
+    def _begin_interactive_drag(self, start_position, delta_x: float, delta_y: float) -> bool:
+        if not self._interactive_turn_allowed():
+            return False
+        if abs(delta_x) < 8 or abs(delta_x) < abs(delta_y) * 0.85:
+            return False
+        self.page_turn_origin = self.viewport.mapFromGlobal(start_position.toPoint())
+        self.page_turn_interactive_sign = 1.0 if delta_x > 0 else -1.0
+        projected = max(0.0, delta_x * self.page_turn_interactive_sign)
+        self.page_turn_interactive_progress = min(1.0, projected / max(1.0, float(self.viewport.width())))
+        self.page_turn_interactive_vertical = max(
+            -1.0, min(1.0, delta_y / max(1.0, float(self.viewport.height())))
+        )
+        self.page_turn_interactive = True
+        self.page_turn_interactive_released = False
+        self.page_turn_interactive_commit = False
+        self.page_turn_previous_index = self.index
+        self.move_by(self._interactive_turn_step_for_delta(delta_x), interactive=True)
+        if self.page_turn_target_index is None:
+            self.cancel_page_turn()
+            return False
+        layer = self.page_turn_layer
+        if layer is not None and self.page_turn_active:
+            layer.set_interactive(self.page_turn_interactive_progress, self.page_turn_interactive_vertical)
+        return True
+
+    def _update_interactive_drag(self, delta_x: float, delta_y: float) -> None:
+        if not self.page_turn_interactive or self.page_turn_interactive_released:
+            return
+        # Pulling back toward the starting edge visibly unrolls the same leaf.
+        # Crossing the origin does not silently reverse to a different page.
+        projected = max(0.0, delta_x * self.page_turn_interactive_sign)
+        self.page_turn_interactive_progress = min(1.0, projected / max(1.0, float(self.viewport.width())))
+        self.page_turn_interactive_vertical = max(
+            -1.0, min(1.0, delta_y / max(1.0, float(self.viewport.height())))
+        )
+        layer = self.page_turn_layer
+        if layer is not None and self.page_turn_active:
+            layer.set_interactive(self.page_turn_interactive_progress, self.page_turn_interactive_vertical)
+
+    def _finish_interactive_drag(
+        self, delta_x: float, elapsed: float, recent_velocity: float | None = None,
+    ) -> None:
+        if not self.page_turn_interactive or self.page_turn_interactive_released:
+            return
+        width = max(1.0, float(self.viewport.width()))
+        projected = max(0.0, delta_x * self.page_turn_interactive_sign)
+        progress = min(1.0, projected / width)
+        velocity = recent_velocity if recent_velocity is not None else projected / max(0.001, elapsed)
+        commit = velocity > -350 and (progress > 0.5 or (projected >= 14 and velocity >= 650))
+        self.page_turn_interactive_progress = progress
+        self.page_turn_interactive_released = True
+        self.page_turn_interactive_commit = commit
+        layer = self.page_turn_layer
+        if layer is not None and self.page_turn_active:
+            layer.set_interactive(progress, self.page_turn_interactive_vertical)
+            layer.settle_interactive(commit)
+
+    def _interactive_page_turn_finished(self, committed: bool) -> None:
+        if not self.page_turn_interactive:
+            return
+        previous = self.page_turn_previous_index
+        self.page_turn_interactive = False
+        self.page_turn_interactive_released = False
+        self.page_turn_interactive_commit = False
+        self.page_turn_interactive_progress = 0.0
+        self.page_turn_interactive_vertical = 0.0
+        self.page_turn_interactive_sign = 1.0
+        if committed:
+            self._page_turn_finished()
+            self.notify_page_changed()
+            self.update_spread_status()
+            self.update_next_book_action()
+            return
+        self.page_turn_wait_timer.stop()
+        self.page_turn_waiting = False
+        self.page_turn_active = False
+        self.page_turn_target_index = None
+        self.page_turn_old_surface = None
+        self.page_turn_origin = None
+        self.page_turn_previous_index = None
+        if previous is not None and self.index != previous:
+            current = self.index
+            self._commit_navigation(previous, current)
 
     def _page_turn_wait_timeout(self) -> None:
         if not self.page_turn_waiting and not self.page_turn_active:
             return
+        if self.page_turn_interactive and self.page_turn_previous_index is not None:
+            previous = self.page_turn_previous_index
+            current = self.index
+            self.page_turn_interactive = False
+            self.page_turn_interactive_released = False
+            self.page_turn_interactive_commit = False
+            self.page_turn_previous_index = None
+            if current != previous:
+                self._commit_navigation(previous, current)
         # Do not leave a stale overlay over a page after a broken/slow decode.
         # The reader remains usable and subsequent display completions can still
         # populate the normal cache; the status message explains the fallback.
@@ -2334,13 +2496,25 @@ class SpreadWindow(QMainWindow):
         self.statusBar().showMessage(tr("ページ送りの準備に時間がかかっています。即時切替で継続します。"))
 
     def cancel_page_turn(self) -> None:
-        """Invalidate a visual turn without changing the already committed index."""
+        """Invalidate a visual turn, restoring any provisional drag target."""
+        # Interactive curls commit the destination provisionally so that the
+        # existing decode pipeline can prepare it.  A resize, close, setting
+        # change, or another command must not persist that provisional page.
+        if self.page_turn_interactive and self.page_turn_previous_index is not None:
+            self.index = self.page_turn_previous_index
         self.page_turn_wait_timer.stop()
         self.page_turn_waiting = False
         self.page_turn_active = False
         self.page_turn_target_index = None
         self.page_turn_old_surface = None
         self.page_turn_origin = None
+        self.page_turn_previous_index = None
+        self.page_turn_interactive = False
+        self.page_turn_interactive_released = False
+        self.page_turn_interactive_commit = False
+        self.page_turn_interactive_progress = 0.0
+        self.page_turn_interactive_vertical = 0.0
+        self.page_turn_interactive_sign = 1.0
         layer = getattr(self, "page_turn_layer", None)
         if layer is not None:
             try:
@@ -2623,7 +2797,10 @@ class SpreadWindow(QMainWindow):
         self.update_next_book_action()
         self.notify_page_changed()
 
-    def move_by(self, step: int) -> None:
+    def move_by(self, step: int, *, interactive: bool = False) -> None:
+        if self.page_turn_interactive and not interactive:
+            self.cancel_page_turn()
+            self.render_spread()
         if not self.pages:
             return
         if self.page_layout_mode == "vertical":
@@ -2662,7 +2839,7 @@ class SpreadWindow(QMainWindow):
             self.page_turn_target_index = target_index
             self.page_turn_forward_from_left = self._page_turn_forward_from_left(step)
             self.page_turn_wait_timer.start(PAGE_TURN_WAIT_TIMEOUT_MS)
-            self._commit_navigation(target_index, previous_index)
+            self._commit_navigation(target_index, previous_index, notify=not interactive)
             self._maybe_start_page_turn()
             return
         if self.page_turn_active or self.page_turn_waiting:
@@ -2692,12 +2869,13 @@ class SpreadWindow(QMainWindow):
                 return
         mode = self._page_turn_animation_mode() if target_index != previous_index else None
         if mode is not None and self._begin_page_turn(target_index, step, mode):
-            self._commit_navigation(target_index, previous_index)
+            self._commit_navigation(target_index, previous_index, notify=not interactive)
             self._maybe_start_page_turn()
             return
-        self._commit_navigation(target_index, previous_index)
+        if not interactive:
+            self._commit_navigation(target_index, previous_index)
 
-    def _commit_navigation(self, target_index: int, previous_index: int) -> None:
+    def _commit_navigation(self, target_index: int, previous_index: int, *, notify: bool = True) -> None:
         self.index = target_index
         if self.index != previous_index:
             self.clear_queued_visible_requests()
@@ -2709,7 +2887,8 @@ class SpreadWindow(QMainWindow):
             # fast rendering affects display quality, not which page we need.
             self.request_prefetch()
             self.record_correction_miss()
-        self.notify_page_changed()
+        if notify:
+            self.notify_page_changed()
         self.update_spread_status()
         self.update_next_book_action()
 
@@ -2751,7 +2930,9 @@ class SpreadWindow(QMainWindow):
     def flush_page_changed(self) -> None:
         self.page_state_save_timer.stop()
         if self.page_changed_callback is not None:
-            self.page_changed_callback(self.index)
+            # A pending save timer may predate the drag. Do not persist a preview.
+            previous = self.page_turn_previous_index
+            self.page_changed_callback(previous if self.page_turn_interactive and previous is not None else self.index)
 
     def add_bookmark(self) -> None:
         if self.bookmark_callback is not None:

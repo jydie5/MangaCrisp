@@ -41,6 +41,36 @@ class ReaderControlsTests(ViewerWindowTestCase):
         self.window.show()
         self.application.processEvents()
 
+    @patch("mangacrisp_app.viewer.prefers_reduced_motion", return_value=False)
+    def test_paper_drag_restores_or_advances_one_spread(self, _motion) -> None:
+        w = self.window
+        w.page_turn_mode = "curl"
+        w.reading_direction = "rtl"
+        self._show_reader()
+        QTest.qWait(350)
+        saved = []
+        w.page_changed_callback = saved.append
+        for fraction, expected in [(0.25, 0), (0.33, 0), (0.65, 2), (-0.65, 0)]:
+            with self.subTest(fraction=fraction):
+                label = w.left if fraction > 0 else w.right
+                start = label.rect().center()
+                end = start + QPoint(round(w.viewport.width() * fraction), 0)
+                before = w.index
+                QTest.mousePress(label, Qt.LeftButton, pos=start)
+                QTest.mouseMove(label, end)
+                QTest.qWait(550)
+                self.assertTrue(w.page_turn_interactive)
+                self.assertTrue(w.page_turn_active)
+                w.flush_page_changed()
+                self.assertEqual(set(saved), {before})
+                QTest.mouseRelease(label, Qt.LeftButton, pos=end)
+                QTest.qWait(500)
+                self.assertFalse(w.page_turn_active or w.page_turn_waiting)
+                self.assertEqual(w.index, expected)
+                w.flush_page_changed()
+                self.assertEqual(saved[-1], expected)
+                saved.clear()
+
     def test_reader_controls_have_stable_action_and_choice_groups(self) -> None:
         self.assertFalse(hasattr(self.window, "action_bar"))
 
