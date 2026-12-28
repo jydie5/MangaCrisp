@@ -1125,7 +1125,7 @@ class BookshelfWindow(QMainWindow):
             from mangacrisp_app.remote_sources import open_sources
 
             open_sources(self)
-        except Exception as exc:  # optional provider UI must never break the shelf
+        except (ImportError, OSError, RuntimeError, ValueError) as exc:
             self.status_label.setText(tr("クラウド・NASを開けません: {error}", error=exc))
 
     def open_remote_book(
