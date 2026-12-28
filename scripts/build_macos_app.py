@@ -93,8 +93,11 @@ def copy_runtime_license_files(destination: Path, *, fast: bool = False) -> int:
             package = next((p for p in lock["package"] if p["name"] == name and p["version"] == version), None)
             if not package:
                 raise RuntimeError(f"{name} {version} is not pinned in uv.lock")
-            wheels = [w for w in package["wheels"] if "macosx" in w["url"] and
-                      (platform.machine() in w["url"] or "universal2" in w["url"])]
+            wheel_metadata = importlib.metadata.distribution(name).read_text("WHEEL") or ""
+            tags = [line.removeprefix("Tag: ") for line in wheel_metadata.splitlines()
+                    if line.startswith("Tag: ") and "macosx" in line]
+            wheels = [w for w in package["wheels"]
+                      if any(w["url"].endswith(f"-{tag}.whl") for tag in tags)]
             if not wheels or not all(w["hash"].startswith("sha256:") for w in wheels):
                 raise RuntimeError(f"No pinned macOS wheel for {name}")
             releases[name] = {"version": version, "macos_wheels": wheels}
@@ -105,6 +108,7 @@ def copy_runtime_license_files(destination: Path, *, fast: bool = False) -> int:
             path
             for path in distribution.files or []
             if any(part in str(path).lower() for part in ("license", "copying", "notice"))
+            and path.suffix.lower() != ".xml"
         ]
         if not license_paths:
             raise RuntimeError(f"no license file found for runtime dependency: {package_name}")
@@ -190,7 +194,7 @@ def build_voice_bridge() -> None:
     output = DIST_APP / "Contents" / "Frameworks" / "ReaderVoice.dylib"
     subprocess.run(
         ["xcrun", "--sdk", "macosx", "swiftc", "-O", "-parse-as-library", "-emit-library",
-         "-module-name", "ReaderVoice", "-framework", "AVFoundation", "-framework", "Speech",
+         "-target", f"{platform.machine()}-apple-macosx13.0", "-module-name", "ReaderVoice", "-framework", "AVFoundation", "-framework", "Speech",
          "-Xlinker", "-install_name", "-Xlinker", "@rpath/ReaderVoice.dylib",
          str(ROOT_DIR / "packaging" / "macos" / "ReaderVoice.swift"), "-o", str(output)],
         cwd=ROOT_DIR, check=True,
