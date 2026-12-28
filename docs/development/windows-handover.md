@@ -1,6 +1,22 @@
 # Windows development handover
 
-Start with the [automatic resume handover for Windows and Linux (日本語)](auto-resume-platform-handover.ja.md). The Mac b0.8 release includes these shared changes.
+## Windows Preview b0.11 (2026-12-28)
+
+[Published preview](https://github.com/jydie5/MangaCrisp/releases/tag/windows-preview-0.7.1b0.11)
+from the main tree at 61db0ea ([verification and SHA-256](../releases/windows-preview-0.7.1b0.11.md)).
+All four downloaded assets matched the local CI artifacts and GitHub digests.
+Windows desktop EXE: Natural completed 7/7 color demo pages, a drag advanced
+to pages 2–3 and a restart restored the spread and Page curl setting.
+A separate 148 MiB synthetic CBZ test materialized only four distinct pages
+across six requests with the source offline. Live network shares were not tested.
+
+The verified 380-file app was moved into place, retaining the previous app
+for rollback. Recursive cleanup was blocked by local policy (0 bytes reclaimed;
+294,290,793 bytes of CI, download and isolated demo data remain under build/windows).
+The installed EXE passed its isolated startup smoke test. Repeat after cleanup.
+Open: clean account, Intel and AMD GPUs. No Mac Fast mode or voice control.
+
+See also the [automatic resume handover (日本語)](auto-resume-platform-handover.ja.md).
 
 ## Windows Preview b0.10 (2026-12-24)
 
