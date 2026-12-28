@@ -6,19 +6,21 @@
   <img src="assets/mangacrisp-app-icon.png" width="160" alt="MangaCrisp アプリアイコン">
 </p>
 
-## 開発中のiPhone版
+## iOS版は開発中です
 
-「短く払うだけで、次のページへ進みたい」。実機で読んだときのこの感想から、フリックに必要な距離を短くしました。見開きの左右がずれたときは、中央をタップして1枚ずつ調整できます。
+**現在は画面と操作動画のみの公開です。** iOS版のアプリとソースコードは配布していません。
 
-MangaCrispは人とAIの共同開発です。人が実際に読んで、指の動きや目の疲れなど、気になった点を伝えます。AIと一緒に操作を見直し、コードとテストを更新して、もう一度手に取って確かめています。
+少しだけ次のページをのぞいて、指を離す。ゆっくりなら途中までめくった紙が元に戻り、半分を越えるとそのまま次のページへ進みます。先を急ぐときは短いフリックや端のタップでも送れます。
 
 <p align="center">
-  <img src="docs/images/iphone/shelf.jpg" width="30%" alt="シリーズごとに並んだ本棚と続きから">
-  <img src="docs/images/iphone/turn.jpg" width="30%" alt="右下から紙をめくっている途中">
-  <img src="docs/images/iphone/panel.jpg" width="30%" alt="中央タップで開く読書パネル">
+  <img src="docs/images/iphone/duo-reader.png" width="30%" alt="画質比較デモの最初のページ">
+  <img src="docs/images/iphone/duo-turn.gif" width="30%" alt="紙をめくって次のページを表示する動画">
+  <img src="docs/images/iphone/duo-settings.png" width="30%" alt="紙の色、速さ、影を選ぶ読書設定">
 </p>
 
-iPhone 17シミュレーターで撮影した開発画面です。iPhone版の一般配布はまだ始まっていません。作画・原作はDavid Revoy『Pepper&Carrot』（CC BY 4.0）。[撮影方法と作品の出典](docs/images/README.md#iphone-preview)
+iPhone Duoシミュレーターで、公開用の画質比較デモを使って撮影しました。[紙めくりの静止画](docs/images/iphone/duo-turn.png) · [本棚や操作パネルと作品の出典](docs/images/README.md#iphone-preview)
+
+MangaCrispは人とAIの共同開発です。人が実際に読んで、指の動きや目の疲れなど、気になった点を伝えます。AIと一緒に操作を見直し、コードとテストを更新して、もう一度手に取って確かめています。
 
 ## デスクトップ版の画面
 
